@@ -192,10 +192,21 @@ impl AgentPanel {
                 facts.push(format!("{} tools", t.tools));
             }
             facts.push(fmt_secs(t.elapsed(now).as_secs()));
-            let kind = t
-                .agent_type
-                .clone()
-                .or_else(|| (!t.is_agent()).then(|| "background".to_string()));
+            let agent = t.is_agent();
+            let kind = if agent {
+                t.agent_type.clone()
+            } else {
+                Some("background".to_string())
+            };
+            // agents: a dot and a filled badge; background tasks: an icon and
+            // a quiet outlined one
+            let mark = if agent {
+                let dot = div().flex_none().size(px(7.)).rounded_full().bg(dot);
+                pulsing(dot, ("agent-dot", row), run)
+            } else {
+                let color = if run { secondary } else { dot };
+                ui::codicon_sized(cx, "terminal", 13., color).into_any_element()
+            };
             col = col.child(
                 div()
                     .id(("agent-row", row))
@@ -206,20 +217,31 @@ impl AgentPanel {
                     .px(px(4.))
                     .py(px(1.))
                     .rounded(px(4.))
-                    .child(pulsing(
-                        div().flex_none().size(px(7.)).rounded_full().bg(dot),
-                        ("agent-dot", row),
-                        // a server left running for hours needs no animation
-                        run && t.is_agent(),
-                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .justify_center()
+                            .w(px(13.))
+                            .child(mark),
+                    )
                     .children(kind.map(|k| {
                         div()
                             .flex_none()
                             .px(px(4.))
                             .rounded(px(3.))
                             .text_size(px(11.))
-                            .bg(wb(cx, "badge.background"))
-                            .text_color(wb(cx, "badge.foreground"))
+                            .border_1()
+                            .map(|d| {
+                                if agent {
+                                    let bg = wb(cx, "badge.background");
+                                    d.bg(bg)
+                                        .border_color(bg)
+                                        .text_color(wb(cx, "badge.foreground"))
+                                } else {
+                                    d.border_color(secondary.opacity(0.5)).text_color(secondary)
+                                }
+                            })
                             .child(k)
                     }))
                     .child(
@@ -227,6 +249,7 @@ impl AgentPanel {
                             .flex_none()
                             .max_w(px(220.))
                             .truncate()
+                            .when(!agent, |d| d.text_color(secondary))
                             .child(t.name.clone()),
                     )
                     .child(

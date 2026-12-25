@@ -146,8 +146,14 @@ impl Tasks {
         }
     }
 
+    /// Agents first, then background tasks.
     pub fn listed(&self) -> impl Iterator<Item = &Task> {
-        self.list.iter().filter(|t| t.listed())
+        let of = |agents: bool| {
+            self.list
+                .iter()
+                .filter(move |t| t.listed() && t.is_agent() == agents)
+        };
+        of(true).chain(of(false))
     }
 
     pub fn any_running(&self) -> bool {
@@ -225,6 +231,16 @@ impl Tasks {
 #[cfg(test)]
 mod tests {
     use super::{Duration, Instant, TaskEnd, TaskEvent, Tasks};
+
+    #[test]
+    fn agents_come_before_background_tasks() {
+        let mut t = Tasks::default();
+        let now = Instant::now();
+        t.apply(start("cmd", "local_bash", true), now);
+        t.apply(start("agent", "local_agent", true), now);
+        let ids: Vec<_> = t.listed().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["agent", "cmd"]);
+    }
 
     fn start(id: &str, kind: &str, background: bool) -> TaskEvent {
         TaskEvent::Started {
