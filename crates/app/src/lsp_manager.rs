@@ -2,6 +2,10 @@
 //! keeps documents in sync, collects diagnostics and provides hover,
 //! go-to-definition and completion to the editor.
 
+mod completions;
+mod navigation;
+mod semantic_tokens;
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -17,10 +21,13 @@ use lsp::{LanguageServer, ServerConfig, ServerEvent};
 
 use crate::servers::{self, Install, ServerSpec};
 
+pub use completions::close_stale_completions;
+use completions::highlight_completion;
+use navigation::parse_refs_uri;
+
 type Key = (&'static str, PathBuf);
 /// Shows a place in a file.
 pub type OpenLocation = Rc<dyn Fn(PathBuf, lt::Position, &mut Window, &mut App)>;
-type IsTrigger = Rc<dyn Fn(char, &mut App) -> bool>;
 
 enum Slot {
     Starting,
@@ -87,8 +94,6 @@ impl LspManager {
         }
     }
 
-    // ---------- documents ----------
-
     pub fn open(
         &mut self,
         path: &Path,
@@ -153,8 +158,6 @@ impl LspManager {
         }
         self.pull_soon(path, cx);
     }
-
-    // ---------- pull diagnostics (LSP 3.17) ----------
 
     /// Fetch the document's problems shortly after typing pauses.
     fn pull_soon(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -486,8 +489,6 @@ impl LspManager {
         cx.emit(LspEvent::Status);
     }
 
-    // ---------- servers ----------
-
     fn start(&mut self, spec: ServerSpec, root: PathBuf, cx: &mut Context<Self>) {
         let key: Key = (spec.name, root.clone());
         let Some(binary) = servers::which(spec.binary) else {
@@ -643,8 +644,6 @@ impl LspManager {
             }
         }
     }
-
-    // ---------- editor providers ----------
 
     /// Wires hover / definition / completion into an editor.
     pub fn attach(
@@ -807,475 +806,10 @@ pub fn hover_now() {
     HOVER_NOW.with(|f| f.set(true));
 }
 
-// ---------- semantic tokens ----------
-
-/// Token types the editor knows by name: LSP's standard ones and those
-/// Python servers add. A server's own legend is mapped onto these by name.
-const TOKEN_TYPES: &[&str] = &[
-    "namespace",
-    "type",
-    "class",
-    "enum",
-    "interface",
-    "struct",
-    "typeParameter",
-    "parameter",
-    "variable",
-    "property",
-    "enumMember",
-    "event",
-    "function",
-    "method",
-    "macro",
-    "keyword",
-    "modifier",
-    "comment",
-    "string",
-    "number",
-    "regexp",
-    "operator",
-    "decorator",
-    "label",
-    "selfParameter",
-    "clsParameter",
-    "builtinConstant",
-    "member",
-];
-
-/// Modifiers that change a color in VS Code themes; the others are dropped.
-const TOKEN_MODIFIERS: &[&str] = &["async", "defaultLibrary", "readonly", "static"];
-
-/// Legend index of a type with a set of [`TOKEN_MODIFIERS`] (bit i = modifier i).
-fn token_index(ty: usize, mods: u32) -> u32 {
-    (ty as u32) << TOKEN_MODIFIERS.len() | mods
-}
-
-/// "variable.defaultLibrary.readonly" for every type x modifier set, in
-/// [`token_index`] order (modifiers sorted, as the style resolver expects).
-fn legend() -> lt::SemanticTokensLegend {
-    static NAMES: std::sync::OnceLock<Vec<lt::SemanticTokenType>> = std::sync::OnceLock::new();
-    let names = NAMES.get_or_init(|| {
-        let mut v = Vec::new();
-        for ty in TOKEN_TYPES {
-            for mask in 0..1u32 << TOKEN_MODIFIERS.len() {
-                let mut name = ty.to_string();
-                for (i, m) in TOKEN_MODIFIERS.iter().enumerate() {
-                    if mask & 1 << i != 0 {
-                        name.push('.');
-                        name.push_str(m);
-                    }
-                }
-                v.push(lt::SemanticTokenType::new(Box::leak(name.into_boxed_str())));
-            }
-        }
-        v
-    });
-    lt::SemanticTokensLegend {
-        token_types: names.clone(),
-        token_modifiers: vec![],
-    }
-}
-
-/// A server's raw tokens (`data`: 5 numbers per token) re-encoded against
-/// [`legend`]; tokens of unknown types are dropped (tree-sitter colors stay).
-fn remap_tokens(data: &[u32], server: &lt::SemanticTokensLegend) -> lt::SemanticTokens {
-    let types: Vec<Option<usize>> = server
-        .token_types
-        .iter()
-        .map(|t| TOKEN_TYPES.iter().position(|n| *n == t.as_str()))
-        .collect();
-    let mods: Vec<Option<usize>> = server
-        .token_modifiers
-        .iter()
-        .map(|m| TOKEN_MODIFIERS.iter().position(|n| *n == m.as_str()))
-        .collect();
-    let mut out = Vec::with_capacity(data.len() / 5);
-    // deltas are relative to the previous token, so a dropped token's delta
-    // carries over to the next kept one
-    let (mut line, mut start) = (0u32, 0u32);
-    let (mut last_line, mut last_start) = (0u32, 0u32);
-    for t in data.as_chunks::<5>().0 {
-        let (dl, ds, len, ty, bits) = (t[0], t[1], t[2], t[3], t[4]);
-        if dl > 0 {
-            line += dl;
-            start = ds;
-        } else {
-            start += ds;
-        }
-        let Some(Some(ty)) = types.get(ty as usize) else {
-            continue;
-        };
-        let mut mask = 0;
-        for (i, m) in mods.iter().enumerate() {
-            if bits & 1 << i != 0
-                && let Some(j) = m
-            {
-                mask |= 1 << j;
-            }
-        }
-        let delta_line = line - last_line;
-        let delta_start = if delta_line == 0 {
-            start - last_start
-        } else {
-            start
-        };
-        out.push(lt::SemanticToken {
-            delta_line,
-            delta_start,
-            length: len,
-            token_type: token_index(*ty, mask),
-            token_modifiers_bitset: 0,
-        });
-        (last_line, last_start) = (line, start);
-    }
-    lt::SemanticTokens {
-        result_id: None,
-        data: out,
-    }
-}
-
-impl DocumentRangeSemanticTokensProvider for Provider {
-    fn legend(&self) -> lt::SemanticTokensLegend {
-        legend()
-    }
-
-    fn semantic_tokens(
-        &self,
-        _: &Rope,
-        _: std::ops::Range<usize>,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> Task<anyhow::Result<lt::SemanticTokens>> {
-        if !crate::vscode_theme::semantic_highlighting_enabled() {
-            return Task::ready(Ok(lt::SemanticTokens::default()));
-        }
-        let server = self
-            .servers(cx, |c| c.semantic_tokens_provider.is_some())
-            .into_iter()
-            .last();
-        let Some(server) = server else {
-            return Task::ready(Ok(lt::SemanticTokens::default()));
-        };
-        let server_legend = match &server.capabilities.semantic_tokens_provider {
-            Some(lt::SemanticTokensServerCapabilities::SemanticTokensOptions(o)) => {
-                o.legend.clone()
-            }
-            Some(lt::SemanticTokensServerCapabilities::SemanticTokensRegistrationOptions(o)) => {
-                o.semantic_tokens_options.legend.clone()
-            }
-            None => return Task::ready(Ok(lt::SemanticTokens::default())),
-        };
-        let uri = lsp::path_to_uri(&self.path);
-        cx.background_executor().spawn(async move {
-            let res = server
-                .request_value(
-                    "textDocument/semanticTokens/full",
-                    serde_json::json!({"textDocument": {"uri": uri.as_str()}}),
-                )
-                .await?;
-            let data: Vec<u32> = res
-                .get("data")
-                .and_then(|d| serde_json::from_value(d.clone()).ok())
-                .unwrap_or_default();
-            Ok(remap_tokens(&data, &server_legend))
-        })
-    }
-}
-
-/// How long the mouse must rest on a symbol before its hover opens. The
-/// editor waits 150 ms itself and cancels the request on every mouse move.
-const HOVER_REST: std::time::Duration = std::time::Duration::from_millis(850);
-
-impl HoverProvider for Provider {
-    fn hover(
-        &self,
-        text: &Rope,
-        offset: usize,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> Task<anyhow::Result<Option<lt::Hover>>> {
-        let servers = self.servers(cx, |c| c.hover_provider.is_some());
-        let pos = self.position(text, offset);
-        let delay = (!HOVER_NOW.with(|f| f.replace(false))).then_some(HOVER_REST);
-        let executor = cx.background_executor().clone();
-        cx.background_executor().spawn(async move {
-            if let Some(d) = delay {
-                executor.timer(d).await;
-            }
-            // first server with an answer (ty has types; ruff only lint docs)
-            for s in servers.iter().rev() {
-                let params = lt::HoverParams {
-                    text_document_position_params: pos.clone(),
-                    work_done_progress_params: Default::default(),
-                };
-                if let Ok(Some(h)) = s.request::<lt::request::HoverRequest>(params).await {
-                    return Ok(Some(h));
-                }
-            }
-            Ok(None)
-        })
-    }
-}
-
-impl DefinitionProvider for Provider {
-    fn definitions(
-        &self,
-        text: &Rope,
-        offset: usize,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> Task<anyhow::Result<Vec<lt::LocationLink>>> {
-        let servers = self.servers(cx, |c| c.definition_provider.is_some());
-        let pos = self.position(text, offset);
-        let here = self.path.clone();
-        cx.background_executor().spawn(async move {
-            let here_uri = lsp::path_to_uri(&here);
-            for s in servers.iter().rev() {
-                let params = lt::GotoDefinitionParams {
-                    text_document_position_params: pos.clone(),
-                    work_done_progress_params: Default::default(),
-                    partial_result_params: Default::default(),
-                };
-                let links = match s.request::<lt::request::GotoDefinition>(params).await {
-                    Ok(Some(lt::GotoDefinitionResponse::Scalar(l))) => vec![link(l)],
-                    Ok(Some(lt::GotoDefinitionResponse::Array(ls))) => {
-                        ls.into_iter().map(link).collect()
-                    }
-                    Ok(Some(lt::GotoDefinitionResponse::Link(ls))) => ls,
-                    _ => vec![],
-                };
-                if !links.is_empty() {
-                    // Already on the definition: offer references instead.
-                    let on_itself = links.iter().all(|l| {
-                        l.target_uri == here_uri
-                            && contains(&l.target_selection_range, pos.position)
-                    });
-                    if on_itself {
-                        return Ok(refs_link(&here, pos.position).into_iter().collect());
-                    }
-                    return Ok(links);
-                }
-            }
-            Ok(vec![])
-        })
-    }
-}
-
-const REFS_SCHEME: &str = "ferrum-refs://";
-
-/// A pseudo-location meaning "show references of the symbol at pos".
-fn refs_link(path: &Path, pos: lt::Position) -> Option<lt::LocationLink> {
-    let file = lsp::path_to_uri(path);
-    let uri: lt::Uri = format!(
-        "{REFS_SCHEME}{}#{}:{}",
-        file.as_str().strip_prefix("file://")?,
-        pos.line,
-        pos.character
-    )
-    .parse()
-    .ok()?;
-    let r = lt::Range::new(pos, pos);
-    Some(lt::LocationLink {
-        origin_selection_range: None,
-        target_uri: uri,
-        target_range: r,
-        target_selection_range: r,
-    })
-}
-
-fn parse_refs_uri(uri: &lt::Uri) -> Option<(PathBuf, lt::Position)> {
-    let rest = uri.as_str().strip_prefix(REFS_SCHEME)?;
-    let (path, frag) = rest.rsplit_once('#')?;
-    let (l, c) = frag.split_once(':')?;
-    let file: lt::Uri = format!("file://{path}").parse().ok()?;
-    Some((
-        lsp::uri_to_path(&file)?,
-        lt::Position::new(l.parse().ok()?, c.parse().ok()?),
-    ))
-}
-
-fn contains(r: &lt::Range, p: lt::Position) -> bool {
-    (r.start.line, r.start.character) <= (p.line, p.character)
-        && (p.line, p.character) <= (r.end.line, r.end.character)
-}
-
-fn link(l: lt::Location) -> lt::LocationLink {
-    lt::LocationLink {
-        origin_selection_range: None,
-        target_uri: l.uri,
-        target_range: l.range,
-        target_selection_range: l.range,
-    }
-}
-
-/// Closes the completion menu once the caret leaves the word it was opened
-/// for. Typing over an auto-closed `)` only moves the caret, which the editor
-/// does not treat as an edit, so the menu stayed up and Enter took its item.
-pub fn close_stale_completions(editor: &Entity<EditorState>, is_trigger: IsTrigger, cx: &mut App) {
-    cx.observe(editor, move |editor, cx| {
-        let stale = {
-            let e = editor.read(cx);
-            if !e.completion_menu_state().open {
-                return;
-            }
-            let prev = e.text().chars_at(e.cursor()).reversed().next();
-            match prev {
-                Some(c) if is_word_char(c) => false,
-                Some(c) => !is_trigger(c, cx),
-                None => false,
-            }
-        };
-        if stale {
-            editor.update(cx, |e, cx| e.dismiss_completion_overlay(cx));
-        }
-    })
-    .detach();
-}
-
-fn is_trigger_char(caps: &lt::ServerCapabilities, c: char) -> bool {
-    let mut buf = [0; 4];
-    let c: &str = c.encode_utf8(&mut buf);
-    caps.completion_provider
-        .as_ref()
-        .and_then(|p| p.trigger_characters.as_ref())
-        .is_some_and(|t| t.iter().any(|t| t == c))
-}
-
-fn is_word_char(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
-}
-
-/// The identifier prefix that ends at `offset`.
-fn word_before(text: &Rope, offset: usize) -> String {
-    let rev: String = text
-        .chars_at(offset)
-        .reversed()
-        .take_while(|c| is_word_char(*c))
-        .collect();
-    rev.chars().rev().collect()
-}
-
-/// Highlights the typed word in a completion label. The editor's query runs
-/// from where the menu opened (`app.i`), so only its trailing word counts.
-fn highlight_completion(query: &str, item: &lt::CompletionItem) -> Vec<std::ops::Range<usize>> {
-    let word_len: usize = query
-        .chars()
-        .rev()
-        .take_while(|c| is_word_char(*c))
-        .map(char::len_utf8)
-        .sum();
-    let mut want = query[query.len() - word_len..]
-        .chars()
-        .flat_map(char::to_lowercase)
-        .peekable();
-    let mut out = Vec::new();
-    for (i, c) in item.label.char_indices() {
-        let Some(&w) = want.peek() else { break };
-        if c.to_lowercase().eq(std::iter::once(w)) {
-            out.push(i..i + c.len_utf8());
-            want.next();
-        }
-    }
-    if want.peek().is_some() {
-        Vec::new()
-    } else {
-        out
-    }
-}
-
-impl CompletionProvider for Provider {
-    fn completions(
-        &self,
-        text: &Rope,
-        offset: usize,
-        trigger: lt::CompletionContext,
-        _: &mut Window,
-        cx: &mut App,
-    ) -> Task<anyhow::Result<lt::CompletionResponse>> {
-        // The editor reports its whole query as the "trigger character";
-        // servers want the one character, or `Invoked` while typing a word.
-        let typed = text
-            .chars_at(offset)
-            .reversed()
-            .next()
-            .filter(|c| !is_word_char(*c));
-        let trigger = match (trigger.trigger_kind, typed) {
-            (lt::CompletionTriggerKind::TRIGGER_CHARACTER, Some(c)) => lt::CompletionContext {
-                trigger_kind: lt::CompletionTriggerKind::TRIGGER_CHARACTER,
-                trigger_character: Some(c.to_string()),
-            },
-            _ => lt::CompletionContext {
-                trigger_kind: lt::CompletionTriggerKind::INVOKED,
-                trigger_character: None,
-            },
-        };
-        let servers = self.servers(cx, |c| {
-            match (
-                c.completion_provider.is_some(),
-                &trigger.trigger_character,
-                typed,
-            ) {
-                (false, ..) => false,
-                (true, Some(_), Some(ch)) => is_trigger_char(c, ch),
-                _ => true,
-            }
-        });
-        let pos = self.position(text, offset);
-        // The editor's fallback replaces everything typed since the menu
-        // opened (`app.i`, not just `i`), so pin every item to the word at
-        // the caret, as the LSP spec says for items without a `textEdit`.
-        let word = word_before(text, offset);
-        let end = pos.position;
-        let start = lt::Position::new(
-            end.line,
-            end.character
-                .saturating_sub(word.encode_utf16().count() as u32),
-        );
-        let word_range = lt::Range::new(start, end);
-        cx.background_executor().spawn(async move {
-            let mut items = Vec::new();
-            for s in &servers {
-                let params = lt::CompletionParams {
-                    text_document_position: pos.clone(),
-                    work_done_progress_params: Default::default(),
-                    partial_result_params: Default::default(),
-                    context: Some(trigger.clone()),
-                };
-                match s.request::<lt::request::Completion>(params).await {
-                    Ok(Some(lt::CompletionResponse::Array(v))) => items.extend(v),
-                    Ok(Some(lt::CompletionResponse::List(l))) => items.extend(l.items),
-                    _ => {}
-                }
-            }
-            for item in &mut items {
-                if item.text_edit.is_none() {
-                    let new_text = item
-                        .insert_text
-                        .clone()
-                        .unwrap_or_else(|| item.label.clone());
-                    item.text_edit = Some(lt::CompletionTextEdit::Edit(lt::TextEdit {
-                        range: word_range,
-                        new_text,
-                    }));
-                }
-            }
-            Ok(lt::CompletionResponse::Array(items))
-        })
-    }
-
-    /// Like VS Code: identifier characters, plus whatever the file's servers
-    /// declare (`.` for Python, `:` only where the language uses `::`).
-    fn is_completion_trigger(&self, _offset: usize, new_text: &str, cx: &mut App) -> bool {
-        let Some(c) = new_text.chars().last() else {
-            return false;
-        };
-        is_word_char(c) || !self.servers(cx, |caps| is_trigger_char(caps, c)).is_empty()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Path, highlight_completion, lt, parse_refs_uri, refs_link};
+    use super::navigation::refs_link;
+    use super::{Path, highlight_completion, lt, parse_refs_uri};
 
     #[test]
     fn completion_highlight_uses_trailing_word() {
@@ -1303,7 +837,8 @@ mod tests {
 
 #[cfg(test)]
 mod repro_tests {
-    use super::{CompletionProvider, EditorState, Rc, Rope, is_word_char, lt};
+    use super::completions::is_word_char;
+    use super::{CompletionProvider, EditorState, Rc, Rope, lt};
     use gpui::{
         App, AppContext as _, Context, Entity, IntoElement, Render, Task, TestAppContext,
         VisualTestContext, Window,
@@ -1398,8 +933,8 @@ mod repro_tests {
         };
         // variable(readonly) at 0:0, unknown at 0:4 (dropped), function(defaultLibrary) at 1:2
         let data = [0, 0, 3, 0, 0b010, 0, 4, 2, 1, 0, 1, 2, 5, 2, 0b101];
-        let out = super::remap_tokens(&data, &server);
-        let legend = super::legend();
+        let out = super::semantic_tokens::remap_tokens(&data, &server);
+        let legend = super::semantic_tokens::legend();
         let names: Vec<&str> = out
             .data
             .iter()
