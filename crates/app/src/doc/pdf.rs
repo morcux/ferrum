@@ -23,6 +23,7 @@ const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 8.;
 const STEP: f32 = 1.25;
 /// A page's bitmap never gets bigger (4 bytes a pixel).
+#[cfg(target_os = "macos")]
 const MAX_PIXELS: f32 = 12_000_000.;
 
 pub struct Bitmap {
@@ -513,6 +514,7 @@ impl Render for PdfView {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn pixel_size((w, h): (f32, f32), scale: f32) -> (u32, u32) {
     let k = scale.min((MAX_PIXELS / (w * h)).sqrt());
     let side = |v: f32| (v * k).round().clamp(1., 16_000.) as u32;
@@ -645,13 +647,13 @@ mod native {
     }
 }
 
-#[cfg(test)]
-pub mod tests {
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
     use super::pixel_size;
 
     /// Two pages, 200 × 100 points: a red square in the lower left corner; the
     /// second one is turned by 90°.
-    pub fn sample_pdf() -> Vec<u8> {
+    fn sample_pdf() -> Vec<u8> {
         let draw = "1 0 0 rg 0 0 50 50 re f";
         let page = |extra: &str| {
             format!(
@@ -690,7 +692,6 @@ pub mod tests {
     }
 
     #[test]
-    #[cfg(target_os = "macos")]
     fn draws_pages() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("a.pdf");

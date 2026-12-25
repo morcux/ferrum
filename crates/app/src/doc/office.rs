@@ -331,7 +331,7 @@ const MAX_DEPTH: usize = 40;
 pub mod tests {
     use std::io::Write as _;
 
-    use super::{escape_start, join_part, link, read_docx, read_legacy, read_pptx};
+    use super::{escape_start, join_part, link, read_docx, read_pptx};
 
     pub fn zipped(parts: &[(&str, String)]) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -435,6 +435,8 @@ pub mod tests {
     #[test]
     #[cfg(target_os = "macos")]
     fn rich_text() {
+        use super::read_legacy;
+
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("a.rtf");
         std::fs::write(&p, r"{\rtf1\ansi Hello {\b bold} world\par Next}").unwrap();
