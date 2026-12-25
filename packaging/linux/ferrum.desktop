@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Ferrum
+GenericName=Code Editor
+Comment=Minimal native code editor with Claude Code built in
+Exec=@CLI@ %F
+Icon=dev.ferrum.editor
+Terminal=false
+Categories=Development;IDE;TextEditor;
+MimeType=inode/directory;text/plain;text/x-csrc;text/x-chdr;text/x-c++src;text/x-python;text/x-rust;text/x-go;text/x-shellscript;text/markdown;text/css;text/html;text/javascript;application/json;application/x-yaml;application/toml;application/xml;
+StartupNotify=true
+StartupWMClass=dev.ferrum.editor
+Keywords=editor;code;ide;claude;

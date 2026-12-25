@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "Apache-2.0"
+repository = "https://github.com/morcux/ferrum"
+
+[workspace.dependencies]
+agent-client-protocol = { version = "5.6.1", features = ["process", "unstable_session_options"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs"] }
+anyhow = "1"
+
+# Optimize dependencies (gpui, tree-sitter, markdown, git2...) even in dev
+# builds; our own crates stay unoptimized for fast rebuilds.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Local patch of gpui-component: editor popovers (hover, diagnostics,
+# completions, code actions) use the editor font size like VS Code.
+# See vendor/gpui-component/FERRUM_PATCH.md.
+[patch.crates-io]
+gpui-component = { path = "vendor/gpui-component" }
+# Local patch of gpui-base: vim block caret at the end of the document.
+gpui-base = { path = "vendor/gpui-base" }
