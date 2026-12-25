@@ -209,7 +209,6 @@ fn clipboard() {
     v.set_use_system_clipboard(true);
     let (_, _, fx) = run_with(&mut v, "|ab", &["y", "l"]);
     assert!(fx.contains(&Effect::SetClipboard("a".into())));
-    // paste from an external clipboard
     let mut v = Vim::new();
     v.set_use_system_clipboard(true);
     let out = v.key(

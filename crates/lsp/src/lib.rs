@@ -81,7 +81,6 @@ impl LanguageServer {
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
         let pending: Pending = Arc::default();
 
-        // writer
         tokio::spawn(async move {
             while let Some(msg) = out_rx.recv().await {
                 let body = msg.to_string();
@@ -93,7 +92,6 @@ impl LanguageServer {
             }
         });
 
-        // stderr -> log
         {
             let events = events.clone();
             let name = config.name.clone();
@@ -105,7 +103,6 @@ impl LanguageServer {
             });
         }
 
-        // reader
         {
             let pending = pending.clone();
             let out = out_tx.clone();
@@ -160,7 +157,6 @@ impl LanguageServer {
         Ok(serde_json::from_value(value)?)
     }
 
-    /// A request with untyped params and result.
     pub async fn request_value(&self, method: &str, params: Value) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();

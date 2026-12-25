@@ -156,7 +156,6 @@ impl ScmView {
         }
     }
 
-    /// Status for the repository at `root`.
     pub fn set_changes(
         &mut self,
         root: &std::path::Path,

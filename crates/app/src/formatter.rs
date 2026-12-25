@@ -208,8 +208,6 @@ pub fn prettier(path: &Path, text: &str) -> anyhow::Result<String> {
     Ok(String::from_utf8(out.stdout)?)
 }
 
-// ---------- applying edits ----------
-
 /// LSP position (UTF-16 columns) -> byte offset.
 pub fn offset_of(text: &str, pos: lt::Position) -> usize {
     let mut line_start = 0;

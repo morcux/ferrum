@@ -25,7 +25,6 @@ const STEP: f32 = 1.25;
 /// A page's bitmap never gets bigger (4 bytes a pixel).
 const MAX_PIXELS: f32 = 12_000_000.;
 
-/// BGRA pixels of a page.
 pub struct Bitmap {
     width: u32,
     height: u32,
@@ -514,7 +513,6 @@ impl Render for PdfView {
     }
 }
 
-/// Pixels for a page at `scale`, within [`MAX_PIXELS`].
 fn pixel_size((w, h): (f32, f32), scale: f32) -> (u32, u32) {
     let k = scale.min((MAX_PIXELS / (w * h)).sqrt());
     let side = |v: f32| (v * k).round().clamp(1., 16_000.) as u32;

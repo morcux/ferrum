@@ -26,7 +26,6 @@ pub enum ChangeKind {
 /// One row in the SCM panel. A file can appear twice: staged and unstaged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileStatus {
-    /// Relative to repo root.
     pub path: PathBuf,
     pub kind: ChangeKind,
     pub staged: bool,
@@ -208,7 +207,6 @@ impl Repo {
                 push(k, false);
             }
         }
-        // staged first, then by path
         out.sort_by(|a, b| b.staged.cmp(&a.staged).then(a.path.cmp(&b.path)));
         Ok(out)
     }

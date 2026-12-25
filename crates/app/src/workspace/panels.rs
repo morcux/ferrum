@@ -14,17 +14,6 @@ fn selection_lines(text: &str, range: std::ops::Range<usize>) -> (usize, usize) 
     (first, line_of(end).max(first))
 }
 
-#[cfg(test)]
-mod selection_tests {
-    #[test]
-    fn selection_lines() {
-        let t = "a\nbb\nccc\n";
-        assert_eq!(super::selection_lines(t, 2..4), (2, 2));
-        assert_eq!(super::selection_lines(t, 0..5), (1, 2));
-        assert_eq!(super::selection_lines(t, 2..9), (2, 3));
-    }
-}
-
 impl Workspace {
     pub(super) fn show(&mut self, view: SideView, cx: &mut Context<Self>) {
         // Clicking the active icon toggles the sidebar, like VS Code.
@@ -214,5 +203,16 @@ impl Workspace {
             cx.defer(crate::session::save);
             cx.notify();
         }
+    }
+}
+
+#[cfg(test)]
+mod selection_tests {
+    #[test]
+    fn selection_lines() {
+        let t = "a\nbb\nccc\n";
+        assert_eq!(super::selection_lines(t, 2..4), (2, 2));
+        assert_eq!(super::selection_lines(t, 0..5), (1, 2));
+        assert_eq!(super::selection_lines(t, 2..9), (2, 3));
     }
 }

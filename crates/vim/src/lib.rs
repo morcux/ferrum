@@ -197,7 +197,6 @@ impl Vim {
         self.map_buf.clear();
     }
 
-    /// Handle one key.
     pub fn key(&mut self, key: &str, ctx: &Ctx) -> Outcome {
         let mut st = St {
             buf: ctx.text.to_string(),

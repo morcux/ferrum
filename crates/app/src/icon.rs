@@ -43,7 +43,6 @@ pub fn svg(hue: f32) -> String {
     )
 }
 
-/// Renders the icon as PNG.
 pub fn png(hue: f32, size: u32) -> Option<Vec<u8>> {
     render_svg(&svg(hue), size, size)
 }

@@ -404,7 +404,6 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(60));
                 let key = step.checked_sub(6).and_then(|k| keys.get(k)).cloned();
                 let _ = cx.update_window(window.into(), |_, window, cx| {
-                    // once the file is there
                     if let Some(key) = key {
                         let h = view.as_ref().unwrap().read(cx).focus_handle(cx);
                         window.focus(&h, cx);

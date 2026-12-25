@@ -292,7 +292,6 @@ impl AgentPanel {
                         )
                     })
                     .child(
-                        // the on / off switch
                         div()
                             .id(("mcp-switch", i))
                             .flex()

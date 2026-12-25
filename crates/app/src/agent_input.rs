@@ -184,8 +184,6 @@ pub fn select_values(sel: &s::SessionConfigSelect) -> Vec<(String, String, Optio
     }
 }
 
-// ---------- forms (AskUserQuestion) ----------
-
 /// One field of an `elicitation/create` form: a single/multi select
 /// (Claude's AskUserQuestion), optionally with a free-text "Other" box, or a
 /// plain text field (no options).
@@ -345,8 +343,6 @@ pub fn form_summary(fields: &[FormField], picks: &[Vec<usize>], texts: &[String]
     lines.join("\n")
 }
 
-// ---------- notification hooks ----------
-
 /// Commands of the user's Claude Code `Notification` hooks
 /// (`~/.claude/settings.json`, `hooks.Notification[].hooks[].command`).
 pub fn notification_hooks(settings: &Value) -> Vec<String> {
@@ -396,8 +392,6 @@ pub fn run_notification_hooks(input: &Value, cwd: &Path) {
         let _ = child.wait();
     }
 }
-
-// ---------- remembered options (~/.config/ferrum/claude.json) ----------
 
 fn prefs_path() -> PathBuf {
     crate::config::dir().join("claude.json")

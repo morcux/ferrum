@@ -3,7 +3,6 @@
 use std::path::Path;
 use std::rc::Rc;
 
-/// The innermost repository containing `path`.
 pub fn repo_for<'a>(repos: &'a [Rc<git::Repo>], path: &Path) -> Option<&'a Rc<git::Repo>> {
     repos
         .iter()
@@ -11,7 +10,6 @@ pub fn repo_for<'a>(repos: &'a [Rc<git::Repo>], path: &Path) -> Option<&'a Rc<gi
         .max_by_key(|r| r.root().as_os_str().len())
 }
 
-/// Repo-relative path, if `path` is inside `repo`.
 pub fn rel<'a>(repo: &git::Repo, path: &'a Path) -> Option<&'a Path> {
     path.strip_prefix(repo.root()).ok()
 }

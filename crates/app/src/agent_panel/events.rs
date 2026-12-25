@@ -40,7 +40,6 @@ fn is_agent_tool(meta: &Option<agent::schema::Meta>) -> bool {
         .unwrap_or(false)
 }
 
-/// `subagent_type` from a Task/Agent call's input.
 pub(super) fn subagent_type(raw: Option<&serde_json::Value>) -> Option<String> {
     raw?.get("subagent_type")?
         .as_str()

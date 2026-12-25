@@ -111,27 +111,6 @@ pub(super) fn markdown_style() -> TextViewStyle {
     TextViewStyle::default().code_block(code)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ToolKind, tool_label};
-
-    #[test]
-    fn tool_labels() {
-        assert_eq!(
-            tool_label(&ToolKind::Read, "Read src/main.rs"),
-            ("Read".into(), "src/main.rs".into())
-        );
-        assert_eq!(
-            tool_label(&ToolKind::Execute, "`ls -la`"),
-            ("Bash".into(), "ls -la".into())
-        );
-        assert_eq!(
-            tool_label(&ToolKind::Other, "TodoWrite update"),
-            ("TodoWrite".into(), "update".into())
-        );
-    }
-}
-
 impl AgentPanel {
     /// Subagents and background commands above the input: what each is doing
     /// and for how long. They stay while they run, also past the end of the
@@ -941,5 +920,26 @@ impl AgentPanel {
                 card.into_any_element()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolKind, tool_label};
+
+    #[test]
+    fn tool_labels() {
+        assert_eq!(
+            tool_label(&ToolKind::Read, "Read src/main.rs"),
+            ("Read".into(), "src/main.rs".into())
+        );
+        assert_eq!(
+            tool_label(&ToolKind::Execute, "`ls -la`"),
+            ("Bash".into(), "ls -la".into())
+        );
+        assert_eq!(
+            tool_label(&ToolKind::Other, "TodoWrite update"),
+            ("TodoWrite".into(), "update".into())
+        );
     }
 }

@@ -505,7 +505,6 @@ fn woff_to_ttf(woff: &[u8]) -> Option<Vec<u8>> {
 
 type SfntTable = ([u8; 4], Vec<u8>);
 
-/// Tables of a plain sfnt font.
 fn sfnt_tables(data: &[u8]) -> Option<(u32, Vec<SfntTable>)> {
     let u16_at = |o: usize| Some(u16::from_be_bytes(data.get(o..o + 2)?.try_into().ok()?));
     let u32_at = |o: usize| Some(u32::from_be_bytes(data.get(o..o + 4)?.try_into().ok()?));

@@ -75,27 +75,6 @@ fn with_theme(text: &str, name: &str) -> String {
     }
 }
 
-#[cfg(test)]
-mod theme_choice_tests {
-    use super::with_theme;
-
-    #[test]
-    fn sets_theme_keeping_comments() {
-        let t = "{\n  // mine\n  \"workbench.colorTheme\": \"Mariana\",\n  \"a\": 1\n}";
-        let out = with_theme(t, "Default Light+");
-        assert!(
-            out.contains("// mine") && out.contains("\"workbench.colorTheme\": \"Default Light+\"")
-        );
-        let out = with_theme("{\n  \"a\": 1\n}", "X");
-        let v: serde_json::Value = json5::from_str(&out).unwrap();
-        assert_eq!(v["workbench.colorTheme"], "X");
-        assert_eq!(v["a"], 1);
-        let v: serde_json::Value = json5::from_str(&with_theme("{}", "Y")).unwrap();
-        assert_eq!(v["workbench.colorTheme"], "Y");
-        assert!(!super::list_themes().is_empty());
-    }
-}
-
 /// Folders with VS Code extensions: the user's, then the built-in ones.
 fn extension_roots(home: &std::path::Path) -> Vec<PathBuf> {
     let mut roots = vec![home.join(".vscode/extensions")];
@@ -309,4 +288,25 @@ pub(super) fn read_semantic(path: &Path, depth: u8) -> (Option<bool>, Map<String
         colors.extend(c.clone());
     }
     (enabled, colors)
+}
+
+#[cfg(test)]
+mod theme_choice_tests {
+    use super::with_theme;
+
+    #[test]
+    fn sets_theme_keeping_comments() {
+        let t = "{\n  // mine\n  \"workbench.colorTheme\": \"Mariana\",\n  \"a\": 1\n}";
+        let out = with_theme(t, "Default Light+");
+        assert!(
+            out.contains("// mine") && out.contains("\"workbench.colorTheme\": \"Default Light+\"")
+        );
+        let out = with_theme("{\n  \"a\": 1\n}", "X");
+        let v: serde_json::Value = json5::from_str(&out).unwrap();
+        assert_eq!(v["workbench.colorTheme"], "X");
+        assert_eq!(v["a"], 1);
+        let v: serde_json::Value = json5::from_str(&with_theme("{}", "Y")).unwrap();
+        assert_eq!(v["workbench.colorTheme"], "Y");
+        assert!(!super::list_themes().is_empty());
+    }
 }

@@ -337,8 +337,6 @@ impl SearchView {
         cx.notify();
     }
 
-    // ---------- rendering ----------
-
     fn toggle(
         id: &'static str,
         icon: &'static str,

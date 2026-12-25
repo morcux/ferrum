@@ -40,9 +40,7 @@ pub enum AgentCommand {
     /// Code does (`_session/steering`), or sent as a normal prompt when the
     /// turn already finished.
     Steer(Vec<ContentBlock>),
-    /// Stop the current turn.
     Cancel,
-    /// Start a fresh conversation.
     NewSession,
     /// Resume a previous conversation; its history is replayed as `Update`s.
     LoadSession(schema::SessionId),
@@ -75,7 +73,6 @@ pub enum AgentEvent {
         loaded: bool,
     },
     SessionsListed(Vec<schema::SessionInfo>),
-    /// Modes the session supports and the current one.
     Modes(schema::SessionModeState),
     /// The session's config options (model, effort, ...) and their values.
     ConfigOptions(Vec<schema::SessionConfigOption>),

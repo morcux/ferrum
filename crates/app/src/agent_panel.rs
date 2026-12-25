@@ -508,7 +508,6 @@ impl AgentPanel {
         self.input.update(cx, |s, cx| s.focus(window, cx));
     }
 
-    /// Tab label: the conversation title.
     pub fn tab_title(&self) -> String {
         self.title
             .clone()

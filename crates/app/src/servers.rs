@@ -123,7 +123,6 @@ pub const SERVERS: &[ServerSpec] = &[
     },
 ];
 
-/// `initializationOptions` per server.
 pub fn initialization_options(name: &str) -> Option<Value> {
     match name {
         // VS Code ships its own TypeScript and uses it when the project has

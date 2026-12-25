@@ -44,7 +44,6 @@ struct Doc {
 }
 
 pub enum LspEvent {
-    /// Diagnostics for this file changed.
     Diagnostics(PathBuf),
     /// Server status text changed (installing / starting / failed).
     Status,
@@ -58,7 +57,6 @@ pub struct LspManager {
     settings: serde_json::Value,
     servers: HashMap<Key, Slot>,
     docs: HashMap<PathBuf, Doc>,
-    /// path -> server name -> diagnostics
     diagnostics: HashMap<PathBuf, HashMap<&'static str, Vec<lt::Diagnostic>>>,
     installing: HashSet<&'static str>,
     /// Start id of the current server per key: results and events of an
@@ -538,7 +536,6 @@ impl LspManager {
                     Err(_) => {}
                 }
             });
-            // server notifications
             while let Some(ev) = rx.recv().await {
                 let alive = this.update(cx, |this, cx| {
                     if this.live.get(&key) == Some(&id) {

@@ -107,9 +107,7 @@ mod tests {
         assert_eq!(apply("a  \nb\t\n\n\n", ALL, None), "a\nb\n");
         assert_eq!(apply("a", ALL, None), "a\n");
         assert_eq!(apply("a \r\nb \r\n", ALL, None), "a\r\nb\r\n");
-        // nothing on: untouched
         assert_eq!(apply("a  \n\n", Options::default(), None), "a  \n\n");
-        // only the final newline
         let nl = Options {
             insert_final_newline: true,
             ..Default::default()

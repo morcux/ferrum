@@ -396,7 +396,6 @@ mod tests {
             0,
         );
         assert_eq!(r.total, 2);
-        // include filter
         let r = search(
             root,
             &Query {
