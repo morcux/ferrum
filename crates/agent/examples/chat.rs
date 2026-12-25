@@ -82,6 +82,7 @@ async fn main() -> anyhow::Result<()> {
                     AgentEvent::ConfigOptions(o) => {
                         for c in o { eprintln!("[option] {} ({})", c.name, c.id); }
                     }
+                    AgentEvent::Backgrounded { .. } => {}
                     AgentEvent::Task(t) => eprintln!("[task] {t:?}"),
                     AgentEvent::TurnStarted => {}
                     AgentEvent::Mcp(r) => {

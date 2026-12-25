@@ -20,7 +20,7 @@ use agent::schema::{
     SessionConfigOptionValue, SessionId, SessionInfo, SessionMode, SessionModeId, SessionUpdate,
     ToolCallContent, ToolCallId, ToolCallStatus, ToolKind,
 };
-use agent::{AgentCommand, AgentEvent};
+use agent::{AgentCommand, AgentEvent, TaskEvent};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{
@@ -207,6 +207,8 @@ pub struct AgentPanel {
     busy_since: Option<std::time::Instant>,
     /// Subagents and background commands, running or just finished.
     tasks: crate::agent_tasks::Tasks,
+    /// Tool calls asked to go on in the background; `false`: refused.
+    backgrounding: std::collections::HashMap<String, bool>,
     /// Re-renders every second while something runs (elapsed time).
     ticker: Option<Task<()>>,
     show_history: bool,
@@ -331,6 +333,7 @@ impl AgentPanel {
             busy: false,
             busy_since: None,
             tasks: Default::default(),
+            backgrounding: Default::default(),
             ticker: None,
             show_history: false,
             session: None,

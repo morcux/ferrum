@@ -41,6 +41,9 @@ pub enum AgentCommand {
     /// turn already finished.
     Steer(Vec<ContentBlock>),
     Cancel,
+    /// Move the command or subagent of this running tool call to the
+    /// background; answered by `AgentEvent::Backgrounded`.
+    Background(String),
     NewSession,
     /// Resume a previous conversation; its history is replayed as `Update`s.
     LoadSession(schema::SessionId),
@@ -105,6 +108,11 @@ pub enum AgentEvent {
     FilesChanged(Vec<PathBuf>),
     /// Subagents and other background work: started, progress, ended.
     Task(TaskEvent),
+    /// Whether the tool call's work went to the background as asked.
+    Backgrounded {
+        tool_call: String,
+        moved: bool,
+    },
     /// A prompt turn began; pairs with `TurnEnded` / `TurnFailed`.
     TurnStarted,
     TurnEnded(schema::StopReason),
@@ -190,6 +198,37 @@ fn is_empty_prompt(blocks: &[ContentBlock]) -> bool {
     blocks
         .iter()
         .all(|b| matches!(b, ContentBlock::Text(t) if t.text.trim().is_empty()))
+}
+
+/// A request that the app adds to the Claude adapter (see its `adapter.mjs`).
+fn extension(
+    session: &schema::SessionId,
+    what: &str,
+) -> Result<UntypedMessage, agent_client_protocol::Error> {
+    let params = serde_json::json!({
+        "sessionId": session.to_string(),
+        "asyncTaskId": what,
+    });
+    UntypedMessage::new("_session/async_task/stop", params)
+}
+
+/// The messages sent into a turn, by the id the adapter gave them.
+type Steered = Vec<(String, Vec<ContentBlock>)>;
+
+/// What a cancel dropped before Claude read it, as one prompt.
+fn unread(steered: Steered, reply: &serde_json::Value) -> Vec<ContentBlock> {
+    let ids: Vec<&str> = reply
+        .get("unread")
+        .and_then(|u| u.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str())
+        .collect();
+    steered
+        .into_iter()
+        .filter(|(id, _)| ids.contains(&id.as_str()))
+        .flat_map(|(_, blocks)| blocks)
+        .collect()
 }
 
 /// Runs a prompt turn in the background so Cancel / steering / other commands
@@ -354,6 +393,7 @@ async fn run(
             });
 
             let mut session: Option<schema::SessionId> = None;
+            let mut steered = Steered::new();
             // config choices (model, effort, ...) applied to every new/loaded session
             let mut prefs: Vec<(schema::SessionConfigId, schema::SessionConfigOptionValue)> =
                 Vec::new();
@@ -404,9 +444,11 @@ async fn run(
             while let Some(cmd) = cmd_rx.recv().await {
                 match cmd {
                     AgentCommand::NewSession => {
+                        steered.clear();
                         new_session!();
                     }
                     AgentCommand::LoadSession(id) => {
+                        steered.clear();
                         let req = LoadSessionRequest::new(id.clone(), cwd.clone())
                             .meta(task::session_meta())
                             .additional_directories(dirs.clone())
@@ -518,9 +560,46 @@ async fn run(
                         }
                     }
                     AgentCommand::Cancel => {
-                        if let Some(id) = &session {
-                            let _ = conn.send_notification(CancelNotification::new(id.clone()));
+                        let Some(id) = session.clone() else { continue };
+                        if steered.is_empty() {
+                            let _ = conn.send_notification(CancelNotification::new(id));
+                            continue;
                         }
+                        // The user stops the step so that Claude gets to their
+                        // message, but a cancel drops it: send it again.
+                        let steered = std::mem::take(&mut steered);
+                        let msg = extension(&id, "cancel")?;
+                        let (conn2, ev, running) = (conn.clone(), ev_tx.clone(), running.clone());
+                        conn.spawn(async move {
+                            match conn2.send_request(msg).block_task().await {
+                                Ok(reply) => {
+                                    let blocks = unread(steered, &reply);
+                                    if !blocks.is_empty() {
+                                        start_turn(&conn2, id, blocks, &ev, &running)?;
+                                    }
+                                }
+                                Err(_) => {
+                                    let _ = conn2.send_notification(CancelNotification::new(id));
+                                }
+                            }
+                            Ok(())
+                        })?;
+                    }
+                    AgentCommand::Background(tool_call) => {
+                        let Some(id) = &session else { continue };
+                        let msg = extension(id, &format!("background:{tool_call}"))?;
+                        let (conn2, ev) = (conn.clone(), ev_tx.clone());
+                        conn.spawn(async move {
+                            let moved = match conn2.send_request(msg).block_task().await {
+                                Ok(v) => v.get("backgrounded").and_then(|b| b.as_bool()),
+                                Err(_) => None,
+                            };
+                            let _ = ev.send(AgentEvent::Backgrounded {
+                                tool_call,
+                                moved: moved == Some(true),
+                            });
+                            Ok(())
+                        })?;
                     }
                     AgentCommand::Steer(blocks) => {
                         if is_empty_prompt(&blocks) {
@@ -541,6 +620,9 @@ async fn run(
                         let injected = match UntypedMessage::new("_session/steering", params) {
                             Ok(msg) => match conn.send_request(msg).block_task().await {
                                 Ok(v) => {
+                                    if let Some(id) = v.get("messageId").and_then(|m| m.as_str()) {
+                                        steered.push((id.to_string(), blocks.clone()));
+                                    }
                                     v.get("outcome").and_then(|o| o.as_str())
                                         != Some("promptRequired")
                                 }
@@ -554,6 +636,7 @@ async fn run(
                         }
                     }
                     AgentCommand::Prompt(blocks) => {
+                        steered.clear();
                         if is_empty_prompt(&blocks) {
                             let _ = ev_tx.send(AgentEvent::Error("empty prompt ignored".into()));
                             continue;
@@ -673,6 +756,20 @@ fn slice_lines(text: &str, line: Option<u32>, limit: Option<u32>) -> String {
 mod tests {
     use super::{AgentEvent, ContentBlock, is_empty_prompt, slice_lines, spawn};
     use agent_client_protocol::v1::schema::TextContent;
+
+    #[test]
+    fn only_unread_messages_are_sent_again() {
+        let text = |t: &str| ContentBlock::Text(TextContent::new(t));
+        let steered = || vec![("a".into(), vec![text("1")]), ("b".into(), vec![text("2")])];
+        let reply = |v| super::unread(steered(), &v);
+        assert_eq!(
+            reply(serde_json::json!({ "unread": ["b"] })),
+            [text("2")],
+            "Claude has read the first"
+        );
+        assert!(reply(serde_json::json!({ "unread": [] })).is_empty());
+        assert!(reply(serde_json::json!({})).is_empty());
+    }
 
     #[test]
     fn slices() {

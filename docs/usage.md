@@ -29,6 +29,10 @@ Input: Enter sends, shift+Enter new line, shift+Tab cycles the mode, `/`
 completes slash commands, `@` mentions project files (their content is sent
 along), ⌘V pastes screenshots, files/images can be dropped on the panel.
 Sending while Claude works injects the message into the running turn.
+If you then stop the step before Claude has read it, the message is sent again
+and Claude goes on with it. "Run in background" under a running command or
+subagent lets Claude go on while it keeps running
+(both through `crates/app/src/agent_panel/adapter.mjs`).
 Claude's questions (AskUserQuestion) show as a card with the options and an
 "Other" box; subagents' tool calls are nested under their Task; the footer
 shows how full the context is, and compaction appears in the timeline.

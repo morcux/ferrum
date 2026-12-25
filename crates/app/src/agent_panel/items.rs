@@ -281,6 +281,58 @@ impl AgentPanel {
         Some(col.into_any_element())
     }
 
+    /// Under a command or subagent that Claude waits for: lets Claude go on
+    /// while it keeps running.
+    fn render_run_in_background(
+        &self,
+        ix: usize,
+        call: String,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let secondary = wb(cx, "descriptionForeground");
+        let fg = wb(cx, "foreground");
+        let asked = self.backgrounding.get(&call).copied();
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .pt(px(4.))
+            .text_size(px(12.))
+            .text_color(secondary)
+            .when(asked != Some(true), |d| {
+                d.child(
+                    div()
+                        .id(("run-in-background", ix))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .px(px(6.))
+                        .py(px(1.))
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(secondary.opacity(0.5))
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(fg).border_color(fg))
+                        .child(ui::codicon_sized(cx, "run-all", 12., secondary))
+                        .child("Run in background")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.backgrounding.insert(call.clone(), true);
+                            this.mark(ix);
+                            this.sync_list();
+                            this.send(AgentCommand::Background(call.clone()), cx);
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(asked == Some(true), |d| {
+                d.child("Moving to the background…")
+            })
+            .when(asked == Some(false), |d| {
+                d.child("Could not move it: it may have just finished.")
+            })
+    }
+
     /// Claude works though no message of the user is being answered, e.g. it
     /// reacts to a background command that finished.
     pub(super) fn background_turn(&self) -> Option<std::time::Instant> {
@@ -565,6 +617,9 @@ impl AgentPanel {
                         );
                     }
                     col = col.child(sub);
+                }
+                if self.tasks.can_background(&id.to_string()) {
+                    col = col.child(self.render_run_in_background(ix, id.to_string(), cx));
                 }
                 if *open || !diffs.is_empty() {
                     for d in diffs {

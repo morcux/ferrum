@@ -171,6 +171,22 @@ impl Tasks {
             .any(|t| t.running() && t.tool_call.as_deref() == Some(tool_call))
     }
 
+    /// The tool call that started the task.
+    pub fn tool_call(&self, id: &str) -> Option<&str> {
+        self.list.iter().find(|t| t.id == id)?.tool_call.as_deref()
+    }
+
+    /// Whether Claude waits for this tool call's command or agent, so that it
+    /// can go on in the background instead.
+    pub fn can_background(&self, tool_call: &str) -> bool {
+        self.list.iter().any(|t| {
+            t.running()
+                && !t.background
+                && matches!(t.kind.as_str(), "local_bash" | "local_agent")
+                && t.tool_call.as_deref() == Some(tool_call)
+        })
+    }
+
     pub fn session_since(&self) -> Option<Instant> {
         self.session
     }
@@ -293,7 +309,7 @@ mod tests {
     fn only_background_commands_are_listed() {
         let (mut t, now) = (Tasks::default(), Instant::now());
         t.apply(start("fg", "local_bash", false), now);
-        assert!(!t.any_running());
+        assert!(!t.any_running() && t.can_background("call-fg"));
         t.apply(
             TaskEvent::Background {
                 id: "fg".into(),
@@ -302,9 +318,10 @@ mod tests {
             now,
         );
         assert_eq!(t.summary(), "1 background task running");
-        assert!(!t.agents_running());
+        assert!(!t.agents_running() && !t.can_background("call-fg"));
         t.apply(start("x", "local_bash", false), now);
         t.apply(end("x", TaskEnd::Completed), now);
+        assert!(!t.can_background("call-x"));
         assert_eq!(t.summary(), "1 background task running");
     }
 

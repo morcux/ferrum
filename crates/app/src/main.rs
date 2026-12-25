@@ -392,7 +392,8 @@ fn orphaned_agent_groups(ps: &str) -> Vec<&str> {
     };
     rows.iter()
         .filter(|(_, ppid, _, cmd)| {
-            let ours = cmd.contains("ferrum/servers/node_modules/.bin/claude-agent-acp")
+            let ours = (cmd.contains("ferrum/servers/")
+                && cmd.contains("node_modules/.bin/claude-agent-acp"))
                 || (cmd.starts_with("npm exec") && cmd.contains("claude-agent-acp"));
             ours && reaper(ppid)
         })
@@ -479,9 +480,10 @@ mod main_tests {
  2000   900  2000 node /home/u/.config/ferrum/servers/node_modules/.bin/claude-agent-acp
  2100     1  2100 npm exec @zed-industries/claude-agent-acp
  2200  3000  2200 node /home/u/.config/ferrum/servers/node_modules/.bin/claude-agent-acp
+ 2300     1  2300 node --import /home/u/.local/share/ferrum/servers/adapter.mjs /home/u/.local/share/ferrum/servers/agent/current/node_modules/.bin/claude-agent-acp
  3000   900  3000 /home/u/.local/lib/ferrum/ferrum /home/u/x
  3100     1  3100 node server.js";
-        assert_eq!(super::orphaned_agent_groups(ps), ["2000", "2100"]);
+        assert_eq!(super::orphaned_agent_groups(ps), ["2000", "2100", "2300"]);
     }
 
     #[test]

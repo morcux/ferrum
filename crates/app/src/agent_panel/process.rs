@@ -100,6 +100,25 @@ pub(super) fn agent_command() -> String {
         .find(|bin| bin.is_file())
         .map_or_else(
             || format!("npx -y {AGENT_PKG}@latest"),
-            |bin| bin.display().to_string(),
+            |bin| extended(&bin).unwrap_or_else(|| quoted(&bin)),
         )
+}
+
+/// The adapter with `adapter.mjs` loaded into it.
+fn extended(bin: &std::path::Path) -> Option<String> {
+    const SCRIPT: &str = include_str!("adapter.mjs");
+    crate::servers::which("node")?;
+    let path = crate::servers::install_dir().join("adapter.mjs");
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(SCRIPT) {
+        // renamed into place: another window may be starting its agent
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        std::fs::write(&tmp, SCRIPT).ok()?;
+        std::fs::rename(&tmp, &path).ok()?;
+    }
+    Some(format!("node --import {} {}", quoted(&path), quoted(bin)))
+}
+
+/// For the shell-like command line that `agent::spawn` takes.
+fn quoted(path: &std::path::Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }

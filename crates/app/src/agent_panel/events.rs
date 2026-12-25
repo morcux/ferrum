@@ -98,6 +98,7 @@ impl AgentPanel {
         // the old process ends with its command channel
         self.commands = None;
         self.tasks.clear();
+        self.backgrounding.clear();
         self.mcp = None;
         self.mcp_error = None;
         let open = self.session.clone().filter(|_| !self.items.is_empty());
@@ -181,6 +182,16 @@ impl AgentPanel {
             }
         })
         .detach();
+    }
+
+    fn mark_tool(&mut self, call: &str) {
+        let card = self
+            .items
+            .iter()
+            .rposition(|it| matches!(it, Item::Tool { id, .. } if id.to_string() == call));
+        if let Some(ix) = card {
+            self.mark(ix);
+        }
     }
 
     fn on_event(&mut self, ev: AgentEvent, cx: &mut Context<Self>) {
@@ -290,7 +301,28 @@ impl AgentPanel {
             }
             AgentEvent::FileWritten { path, .. } => cx.emit(PanelEvent::FilesChanged(vec![path])),
             AgentEvent::FilesChanged(paths) => cx.emit(PanelEvent::FilesChanged(paths)),
-            AgentEvent::Task(t) => self.tasks.apply(t, std::time::Instant::now()),
+            AgentEvent::Task(t) => {
+                // its card gains or loses the "Run in background" button
+                let id = match &t {
+                    TaskEvent::Started { id, .. }
+                    | TaskEvent::Background { id, .. }
+                    | TaskEvent::Ended { id, .. } => Some(id.clone()),
+                    _ => None,
+                };
+                let call = |tasks: &crate::agent_tasks::Tasks| {
+                    let id = id.as_deref()?;
+                    tasks.tool_call(id).map(str::to_string)
+                };
+                let before = call(&self.tasks);
+                self.tasks.apply(t, std::time::Instant::now());
+                if let Some(call) = before.or_else(|| call(&self.tasks)) {
+                    self.mark_tool(&call);
+                }
+            }
+            AgentEvent::Backgrounded { tool_call, moved } => {
+                self.mark_tool(&tool_call);
+                self.backgrounding.insert(tool_call, moved);
+            }
             AgentEvent::TurnStarted => {
                 self.turns += 1;
                 self.busy = true;
@@ -322,6 +354,7 @@ impl AgentPanel {
             }
             AgentEvent::Exited => {
                 self.tasks.clear();
+                self.backgrounding.clear();
                 self.turns = 0;
                 self.busy = false;
                 self.commands = None;
