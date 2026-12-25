@@ -197,7 +197,15 @@ impl Repo {
             };
 
             if s.contains(Status::CONFLICTED) {
-                push(ChangeKind::Conflicted, false);
+                let resolved = self.conflict_resolved(&path);
+                push(
+                    if resolved {
+                        ChangeKind::Modified
+                    } else {
+                        ChangeKind::Conflicted
+                    },
+                    false,
+                );
                 continue;
             }
             if let Some(k) = index_kind(s) {
@@ -209,6 +217,32 @@ impl Repo {
         }
         out.sort_by(|a, b| b.staged.cmp(&a.staged).then(a.path.cmp(&b.path)));
         Ok(out)
+    }
+
+    /// Whether a conflicted file was already merged by hand (or by Claude) and
+    /// only `git add` is missing: no conflict markers are left in it. Where git
+    /// writes no markers (one side deleted the file, binary files, the `merge`
+    /// attribute), nothing tells, so it stays a conflict.
+    fn conflict_resolved(&self, rel: &Path) -> bool {
+        let both_sides = self
+            .inner
+            .index()
+            .and_then(|index| index.conflict_get(rel))
+            .is_ok_and(|c| c.our.is_some() && c.their.is_some());
+        let default_merge = matches!(
+            self.inner
+                .get_attr_bytes(rel, "merge", git2::AttrCheckFlags::default())
+                .map(git2::AttrValue::from_bytes),
+            Ok(git2::AttrValue::Unspecified | git2::AttrValue::True)
+        );
+        both_sides
+            && default_merge
+            && std::fs::read(self.root.join(rel)).is_ok_and(|text| {
+                !text.contains(&0)
+                    && !text
+                        .split(|b| *b == b'\n')
+                        .any(|l| l.starts_with(b"<<<<<<<") || l.starts_with(b">>>>>>>"))
+            })
     }
 
     /// File content at HEAD. None if the file is new or there is no HEAD yet.
@@ -707,6 +741,59 @@ mod tests {
         assert!(st.iter().all(|f| !f.staged), "{st:?}");
         assert_eq!(st.len(), listed.len());
         assert!(!d.join("a.txt").exists() && d.join("new.txt").exists());
+    }
+
+    #[test]
+    fn a_conflict_without_markers_is_a_plain_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let raw = Repository::init(d).unwrap();
+        let sig = git2::Signature::now("t", "t@t").unwrap();
+        let files = ["text.txt", "data.bin", "ours.lock"];
+        let commit = |content: &str, parent: Option<git2::Oid>| {
+            fs::write(d.join(".gitattributes"), "*.lock -merge\n").unwrap();
+            fs::write(d.join("text.txt"), format!("{content}\n")).unwrap();
+            fs::write(d.join("data.bin"), format!("\0{content}")).unwrap();
+            fs::write(d.join("ours.lock"), format!("{content}\n")).unwrap();
+            let mut index = raw.index().unwrap();
+            index
+                .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+                .unwrap();
+            index.write().unwrap();
+            let tree = raw.find_tree(index.write_tree().unwrap()).unwrap();
+            let parent = parent.map(|p| raw.find_commit(p).unwrap());
+            let parents: Vec<_> = parent.iter().collect();
+            raw.commit(None, &sig, &sig, "c", &tree, &parents).unwrap()
+        };
+        let base = commit("base", None);
+        let theirs = commit("theirs", Some(base));
+        let ours = commit("ours", Some(base));
+        let ours = raw.find_object(ours, None).unwrap();
+        raw.set_head_detached(ours.id()).unwrap();
+        raw.reset(&ours, git2::ResetType::Hard, None).unwrap();
+        let theirs = raw.find_annotated_commit(theirs).unwrap();
+        raw.merge(&[&theirs], None, None).unwrap();
+
+        let repo = Repo::discover(d).unwrap().unwrap();
+        let kind = |name: &str| {
+            let st = repo.status().unwrap();
+            st.iter().find(|f| f.path == Path::new(name)).unwrap().kind
+        };
+        for f in files {
+            assert_eq!(kind(f), ChangeKind::Conflicted, "{f}");
+        }
+        fs::write(d.join("text.txt"), "ours and theirs\n").unwrap();
+        assert_eq!(kind("text.txt"), ChangeKind::Modified);
+        assert_eq!(kind("data.bin"), ChangeKind::Conflicted);
+        assert_eq!(kind("ours.lock"), ChangeKind::Conflicted);
+
+        repo.stage("text.txt").unwrap();
+        let st = repo.status().unwrap();
+        let text = st.iter().find(|f| f.path == Path::new("text.txt")).unwrap();
+        assert!(text.staged && text.kind == ChangeKind::Modified);
+
+        fs::remove_file(d.join("data.bin")).unwrap();
+        assert_eq!(kind("data.bin"), ChangeKind::Conflicted);
     }
 
     #[test]

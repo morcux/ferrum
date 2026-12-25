@@ -92,7 +92,8 @@ are picked up by a file watcher: open files reload (unsaved edits are kept),
 the tree, Source Control and the list of repositories refresh.
 
 Source Control: hover "Changes" / "Staged Changes" (or a repository's row) for
-Stage All / Unstage All; files with merge conflicts are left alone. With
+Stage All / Unstage All; files with merge conflicts are left alone (a file whose
+conflict markers are gone counts as resolved and shows as modified). With
 several repositories the eye on a repository's row hides it, and its files no
 longer count in the badge; "Hidden" at the bottom of the list brings it back
 (remembered in `~/.config/ferrum/hidden_repos.json`).
