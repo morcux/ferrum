@@ -13,11 +13,23 @@ VS Code and takes over its theme, settings and keybindings, on
 
 [docs/usage.md](docs/usage.md) describes the features, shortcuts and settings.
 
-## Install as a macOS app
+## Install
 
-    packaging/macos/install.sh
+    curl -fsSL https://raw.githubusercontent.com/morcux/ferrum/main/install.sh | sh
 
-Builds a release and installs `~/Applications/Ferrum.app` (Spotlight, Dock,
+Installs Ferrum for the current user (no root), or updates it. It takes the latest
+release; where there is none for the machine, it builds from source, installing
+Rust if needed. Then open Ferrum from Spotlight or the app menu, or run `ferrum .`.
+
+The Claude panel needs [Node.js](https://nodejs.org) and a Claude Code login
+(`claude /login`).
+
+From a clone, `packaging/macos/install.sh` or `packaging/linux/install.sh` builds
+and installs the working copy.
+
+### macOS
+
+Installs `~/Applications/Ferrum.app` (Spotlight, Dock,
 Finder "Open With") and the `ferrum` command in `~/.local/bin`:
 `ferrum .`, `ferrum path/to/file.rs` (a running Ferrum opens it through
 `~/.config/ferrum/instances/<pid>.sock`; otherwise the app starts). Launched from
@@ -27,12 +39,9 @@ separate app in ⌘Tab and the Dock, with its own random icon color (a
 "Fe" with a mirrored F, `crates/app/src/icon.rs`). ⌘Q quits all windows (they are
 restored next time); closing a window closes just that one.
 
-## Install on Linux
+### Linux
 
-    packaging/linux/install.sh
-
-Builds a release and installs it for the current user (no root):
-`~/.local/lib/ferrum/ferrum`, the `ferrum` command in `~/.local/bin`
+Installs `~/.local/lib/ferrum/ferrum`, the `ferrum` command in `~/.local/bin`
 (`ferrum .`, `ferrum path/to/file.rs`), an app menu entry with "Open With"
 (`~/.local/share/applications/dev.ferrum.editor.desktop`) and icons. The
 script lists the packages to install when something needed for the build is
@@ -42,6 +51,9 @@ fontconfig, libxcb, libxkbcommon and libxkbcommon-x11). Re-run it to update;
 needs a Vulkan driver (Mesa's is enough).
 
 ## Development
+
+A tag such as `v0.1.0` makes GitHub Actions build and publish a release
+(`.github/workflows/release.yml`).
 
 Rust 1.100.1 is pinned in `rust-toolchain.toml` (gpui needs it). On macOS the
 Command Line Tools are enough, full Xcode isn't required.

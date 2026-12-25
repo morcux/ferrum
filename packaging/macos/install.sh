@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Ferrum and installs it as a macOS app + `ferrum` terminal command.
+# Builds Ferrum (or takes `bin/ferrum` of a downloaded release) and installs it as a macOS app + `ferrum` terminal command.
 #
 #   packaging/macos/install.sh
 #
@@ -16,13 +16,26 @@ bin_dir="${FERRUM_BIN_DIR:-$HOME/.local/bin}"
 app="$app_dir/Ferrum.app"
 version=$(grep -m1 '^version' "$repo/Cargo.toml" | cut -d'"' -f2)
 
-echo "==> building release"
-(cd "$repo" && cargo build --release -p app)
+built="$repo/bin/ferrum"
+if [ ! -x "$built" ]; then
+  if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+  if ! xcode-select -p >/dev/null 2>&1; then
+    echo "ferrum: the Command Line Tools are missing: run 'xcode-select --install' and try again" >&2
+    exit 1
+  fi
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "ferrum: Rust is missing: install it from https://rustup.rs and try again" >&2
+    exit 1
+  fi
+  echo "==> building release (the first build takes a while)"
+  (cd "$repo" && cargo build --release --locked -p app)
+  built="${CARGO_TARGET_DIR:-$repo/target}/release/app"
+fi
 
 echo "==> rendering icon"
 tmp=$(mktemp -d)
 icns="$tmp/ferrum.icns"
-"$repo/target/release/app" --render-icon "$tmp/icon.png"
+"$built" --render-icon "$tmp/icon.png"
 mkdir "$tmp/ferrum.iconset"
 for s in 16 32 128 256 512; do
   sips -z $s $s "$tmp/icon.png" --out "$tmp/ferrum.iconset/icon_${s}x${s}.png" >/dev/null
@@ -33,7 +46,7 @@ iconutil -c icns "$tmp/ferrum.iconset" -o "$icns"
 echo "==> assembling $app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$repo/target/release/app" "$app/Contents/MacOS/ferrum"
+cp "$built" "$app/Contents/MacOS/ferrum"
 cp "$icns" "$app/Contents/Resources/ferrum.icns"
 sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
 codesign --force --deep --sign - "$app" >/dev/null 2>&1 || true
