@@ -34,6 +34,8 @@ mod servers;
 mod session;
 mod terminal;
 mod terminal_panel;
+mod time_stats;
+mod time_view;
 mod transcript;
 mod ui;
 mod vim_mode;
@@ -266,6 +268,7 @@ fn main() {
         // The process exits right after quit, so connection destructors never
         // run: kill agent process trees (npx -> node -> claude) explicitly.
         cx.on_app_quit(|cx| {
+            time_stats::flush_all(cx);
             session::on_exit(cx);
             async { kill_child_process_groups() }
         })

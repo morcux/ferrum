@@ -79,6 +79,12 @@ remembered in `~/.config/ferrum/claude.json` for new conversations.
 The agent is `@agentclientprotocol/claude-agent-acp`, installed into
 `~/.local/share/ferrum/servers` and updated in the background on start.
 
+Time: ferrum counts how long you work on each project, i.e. while its window is
+in front and gets input; after 5 minutes without any the clock pauses. The
+status bar shows today's time for the open project; click it (or ⇧⌘P "Time: Show
+Time per Project") for all projects over today, 7 days, 30 days or all time.
+The data stays in `~/.config/ferrum/time.json` (`crates/app/src/time_stats.rs`).
+
 ## Files and Source Control
 
 Changes made outside ferrum (terminal, `git init` / `checkout`, other editors)

@@ -245,6 +245,7 @@ impl Workspace {
         view.update(cx, |v, cx| v.focus(window, cx));
         self.diff_title = path.file_name().map(|n| n.to_string_lossy().into_owned());
         self.diff = Some((view, sub));
+        self.time = None;
         self.sync_scm_active(cx);
         cx.notify();
     }

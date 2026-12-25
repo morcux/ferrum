@@ -194,6 +194,7 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(main))
             .child(self.render_status_bar(cx))
             .relative()
+            .child(self.watch_mouse())
             .when_some(self.quick.as_ref().map(|q| q.0.clone()), |d, quick| {
                 // VS Code's quick input: centered under the title bar
                 d.child(
@@ -499,6 +500,9 @@ impl Workspace {
                 .child(div().h(relative(0.42)).flex_none().child(peek.clone()))
                 .into_any_element();
         }
+        if let Some(view) = &self.time {
+            return view.clone().into_any_element();
+        }
         if let Some((view, _)) = &self.diff {
             return view.clone().into_any_element();
         }
@@ -722,6 +726,22 @@ impl Workspace {
                 .child(item("sb-eol").child(if text.contains("\r\n") { "CRLF" } else { "LF" }))
                 .child(item("sb-lang").child(assets(cx).language_name(&f.path)));
         }
+        right = right.child(
+            item("sb-time")
+                .child(ui::codicon_sized(cx, "watch", 14., fg))
+                .child(time_stats::format_secs(self.time_today))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new("Time on this project today")
+                        .build(window, cx)
+                })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if this.time.is_some() {
+                        this.hide_time(window, cx);
+                    } else {
+                        this.show_time(window, cx);
+                    }
+                })),
+        );
         right = right.child(item("sb-bell").child(ui::codicon_sized(cx, "bell", 14., fg)));
 
         div()

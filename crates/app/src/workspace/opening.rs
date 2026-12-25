@@ -9,6 +9,7 @@ impl Workspace {
         self.peek = None;
         self.image = None;
         self.doc = None;
+        self.time = None;
         cx.defer(crate::session::save);
         self.state.touch_file(&self.root, path);
         self.state.save();
@@ -208,7 +209,8 @@ impl Workspace {
     /// ⇧⌘V: preview <-> source. Files of this type opened later start the same way.
     pub(super) fn toggle_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // a diff, an image or a document covers the file: nothing to switch
-        if self.diff.is_some() || self.image.is_some() || self.doc.is_some() {
+        if self.time.is_some() || self.diff.is_some() || self.image.is_some() || self.doc.is_some()
+        {
             return;
         }
         let Some(f) = self.active().filter(|f| has_preview(&f.path)) else {
@@ -302,6 +304,10 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if self.time.is_some() {
+            self.hide_time(window, cx);
+            return;
+        }
         if self.diff.take().is_some() || self.image.take().is_some() || self.doc.take().is_some() {
             self.sync_scm_active(cx);
             self.restore_focus(window, cx);
@@ -335,6 +341,11 @@ impl Workspace {
     /// Key bindings live on the workspace, so focus must always be inside it:
     /// the active editor, or the workspace itself when no file is open.
     pub(super) fn restore_focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = &self.time {
+            let h = view.read(cx).focus_handle();
+            window.focus(&h, cx);
+            return;
+        }
         if let Some((view, _)) = &self.image {
             let h = view.read(cx).focus_handle();
             window.focus(&h, cx);
@@ -368,6 +379,9 @@ impl Workspace {
 
     /// The file shown in the editor area (an editor, image or diff).
     pub(super) fn active_path(&self, cx: &App) -> Option<PathBuf> {
+        if self.time.is_some() {
+            return None;
+        }
         if let Some((view, _)) = &self.diff {
             return Some(view.read(cx).path.clone());
         }

@@ -125,6 +125,7 @@ impl Workspace {
             ),
             c("claude-vscode.focus", "Claude Code: Focus Input", ""),
         ];
+        v.push(c("ferrum.showTime", "Time: Show Time per Project", ""));
         v.push(c("toggleVim", "Vim: Toggle Vim Mode", ""));
         v.push(c("editor.action.formatDocument", "Format Document", "⇧⌥F"));
         v.push(c("editor.action.commentLine", "Toggle Line Comment", "⌘/"));
@@ -379,6 +380,7 @@ impl Workspace {
             "workbench.action.files.revealActiveFileInWindows" => {
                 window.dispatch_action(Box::new(RevealInFinder), cx)
             }
+            "ferrum.showTime" => self.show_time(window, cx),
             "ferrum.openInDefaultApp" => window.dispatch_action(Box::new(OpenInDefaultApp), cx),
             "actions.find" | "editor.action.startFindReplaceAction" => {
                 self.show_source(window, cx);

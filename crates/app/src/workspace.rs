@@ -11,6 +11,7 @@ mod panels;
 mod render;
 mod saving;
 mod source_control;
+mod time;
 mod tree;
 
 use std::path::{Path, PathBuf};
@@ -42,6 +43,8 @@ use crate::quick_open::{Command, QuickOpen, QuickOpenEvent};
 use crate::references_view::{PeekEvent, ReferencesPeek};
 use crate::scm::{ScmEvent, ScmView};
 use crate::search::{SearchEvent, SearchView};
+use crate::time_stats::{self, Tracker};
+use crate::time_view::TimeView;
 use crate::ui::{self, wb};
 use crate::vscode_assets::assets;
 use crate::{files, vscode_theme};
@@ -249,6 +252,12 @@ pub struct Workspace {
     image: Option<(Entity<crate::image_view::ImageView>, String)>,
     /// A spreadsheet, PDF… (or a file without a preview), likewise.
     doc: Option<(Entity<DocView>, Subscription)>,
+    /// Time per project, likewise.
+    time: Option<Entity<TimeView>>,
+    tracker: time_stats::SharedTracker,
+    /// Seconds spent on this project today.
+    time_today: u64,
+    _time_flush: Task<()>,
     lsp: Entity<LspManager>,
     /// Peek References panel under the editor.
     peek: Option<(Entity<ReferencesPeek>, Subscription)>,
@@ -326,11 +335,19 @@ impl Workspace {
         let settings = wbc.settings().clone();
         let vim = crate::vim_mode::enabled(&settings).then(|| crate::vim_mode::build(&settings));
         let mut subs = subs;
+        let tracker = Tracker::start(&root, cx);
+        if window.is_window_active() {
+            tracker.borrow_mut().input();
+        }
         {
             // Interceptors run before key bindings, so the user's keybindings.json
             // and vim (Escape etc.) see a key first.
             let weak = cx.entity().downgrade();
+            let tracker = tracker.clone();
             subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
+                if window.is_window_active() {
+                    tracker.borrow_mut().input();
+                }
                 if let Some(ws) = weak.upgrade() {
                     ws.update(cx, |this, cx| this.on_keystroke(ev, window, cx));
                 }
@@ -357,6 +374,7 @@ impl Workspace {
         ));
 
         let mut this = Self {
+            time_today: time_stats::Log::load().on(time_stats::today(), &root),
             root,
             focus: cx.focus_handle(),
             side: SideView::Explorer,
@@ -387,6 +405,9 @@ impl Workspace {
             diff_title: None,
             image: None,
             doc: None,
+            time: None,
+            tracker,
+            _time_flush: Self::flush_time_regularly(cx),
             lsp,
             peek: None,
             keybindings: crate::keymap::parse(&crate::config::keybindings()),
@@ -412,10 +433,13 @@ impl Workspace {
         this._subs
             .push(cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
+                    this.tracker.borrow_mut().input();
                     crate::icon::set_dock(this.hue);
                     if this.sync_repos(window, cx) {
                         this.refresh_git(cx);
                     }
+                } else {
+                    this.tracker.borrow_mut().pause();
                 }
             }));
         this._watch = this.start_watch(window, cx);
@@ -572,6 +596,9 @@ impl Workspace {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        if self.time.is_some() {
+            return format!("Time per Project — {root}");
+        }
         if let Some(name) = self.diff_title.as_ref() {
             return format!("{name} (Working Tree) — {root}");
         }
