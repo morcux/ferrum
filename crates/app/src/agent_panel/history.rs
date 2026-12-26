@@ -165,8 +165,7 @@ impl AgentPanel {
             return;
         }
         self.clear_items();
-        self.tasks.clear();
-        self.backgrounding.clear();
+        self.clear_tasks();
         self.session = None;
         self.title = info.title.clone();
         self.history_focus = self.show_history;

@@ -97,9 +97,10 @@ impl AgentPanel {
         self.account_settled = false;
         // the old process ends with its command channel
         self.commands = None;
-        self.tasks.clear();
-        self.backgrounding.clear();
+        self.clear_tasks();
         self.mcp = None;
+        self.mcp_were_connected.clear();
+        self.mcp_queue.clear();
         self.mcp_error = None;
         let open = self.session.clone().filter(|_| !self.items.is_empty());
         self.start(cx);
@@ -353,8 +354,8 @@ impl AgentPanel {
                 self.items.push(Item::Error(e));
             }
             AgentEvent::Exited => {
-                self.tasks.clear();
-                self.backgrounding.clear();
+                self.clear_tasks();
+                self.mcp_queue.clear();
                 self.turns = 0;
                 self.busy = false;
                 self.commands = None;

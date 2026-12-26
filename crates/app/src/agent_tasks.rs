@@ -158,7 +158,13 @@ impl Tasks {
     }
 
     pub fn agents_running(&self) -> bool {
-        self.listed().any(|t| t.running() && t.is_agent())
+        self.agents_working() > 0
+    }
+
+    pub fn agents_working(&self) -> usize {
+        self.listed()
+            .filter(|t| t.running() && t.is_agent())
+            .count()
     }
 
     /// Whether the agent started by this tool call still runs.

@@ -1,5 +1,8 @@
 //! Drawing the input, its attachments, pills and menus.
 
+use gpui_component::progress::ProgressCircle;
+
+use super::items::pulsing;
 use super::*;
 
 pub(super) fn input_border(cx: &App) -> Hsla {
@@ -86,36 +89,80 @@ impl AgentPanel {
             .when_some(icon, |d, icon| {
                 d.child(ui::codicon_sized(cx, icon, 14., fg))
             })
-            .child(label)
+            .when(!label.is_empty(), |d| d.child(label))
     }
 
-    /// "42% context": how full the context window is (warns when high, like
-    /// the extension; Claude compacts automatically near the limit).
-    fn usage_pill(&self, cx: &App) -> Option<AnyElement> {
+    /// A ring that fills up with the context window (warns when high, like the
+    /// extension; Claude compacts automatically near the limit).
+    fn usage_ring(&self, cx: &App) -> Option<AnyElement> {
         let (used, size) = self.usage?;
         if size == 0 || used == 0 {
             return None;
         }
-        let pct = (used as f64 / size as f64 * 100.).round() as u64;
-        let fg: Hsla = if pct >= 90 {
+        let pct = used as f64 / size as f64 * 100.;
+        let color: Hsla = if pct >= 90. {
             rgb(DOT_FAILURE).into()
-        } else if pct >= 75 {
+        } else if pct >= 75. {
             rgb(DOT_WARNING).into()
         } else {
             wb(cx, "descriptionForeground")
         };
+        let tip = format!(
+            "{pct:.0}% of context used ({}k of {}k tokens)",
+            used.div_ceil(1000),
+            size / 1000
+        );
         Some(
             div()
+                .id("context")
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(4.))
                 .h(px(22.))
                 .px(px(6.))
-                .text_size(px(12.))
-                .text_color(fg)
-                .child(ui::codicon_sized(cx, "pie-chart", 13., fg))
-                .child(format!("{pct}% context"))
+                .child(
+                    ProgressCircle::new("context-ring")
+                        .size(px(14.))
+                        .color(color)
+                        .value(pct as f32),
+                )
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// Opens the list of agents and background tasks. Lights up and counts
+    /// only the agents at work.
+    fn agents_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.tasks.listed().next()?;
+        let working = self.tasks.agents_working();
+        let fg = if working > 0 {
+            rgb(CLAUDE_ORANGE).into()
+        } else {
+            wb(cx, "descriptionForeground")
+        };
+        let tip = self.tasks.summary();
+        let open = self.agents_open;
+        Some(
+            Self::pill("agents", None, String::new(), working > 0, cx)
+                .when(open, |d| d.bg(wb(cx, "list.hoverBackground")))
+                .child(pulsing(
+                    div().child(ui::codicon_sized(cx, "organization", 14., fg)),
+                    "agents-working",
+                    working > 0,
+                ))
+                .when(working > 0, |d| d.child(working.to_string()))
+                .tooltip(move |window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.close_menus();
+                    this.completion = None;
+                    this.agents_open = !open;
+                    cx.notify();
+                }))
                 .into_any_element(),
         )
     }
@@ -313,6 +360,8 @@ impl AgentPanel {
             list = self.render_mcp(list, cx);
         } else if self.settings_open {
             list = self.render_settings(list, cx);
+        } else if self.agents_open && self.tasks.listed().next().is_some() {
+            list = self.render_agents(list, cx);
         } else {
             return None;
         }
@@ -414,7 +463,7 @@ impl AgentPanel {
                 }
             }));
         let (mode_label, _) = self.mode_label();
-        let settings_active = self.settings_open || self.open_menu.is_some() || self.mcp_open;
+        let settings_active = self.settings_shown();
         // the one mode worth seeing at all times: nothing asks before acting
         let bypass = self
             .mode
@@ -436,10 +485,9 @@ impl AgentPanel {
                 .build(window, cx)
         })
         .on_click(cx.listener(|this, _, _, cx| {
-            let open = !(this.settings_open || this.open_menu.is_some() || this.mcp_open);
+            let open = !this.settings_shown();
+            this.close_menus();
             this.settings_open = open;
-            this.open_menu = None;
-            this.mcp_open = false;
             this.completion = None;
             cx.notify();
         }));
@@ -469,7 +517,7 @@ impl AgentPanel {
                     .child(Textarea::new(&self.input).appearance(false)),
             )
             .child(
-                // one compact row: ⚙ settings, context, status; send at the right
+                // one compact row: ⚙ settings, context, agents, status; send at the right
                 div()
                     .flex()
                     .items_center()
@@ -484,7 +532,8 @@ impl AgentPanel {
                             .items_center()
                             .gap(px(2.))
                             .child(settings)
-                            .children(self.usage_pill(cx))
+                            .children(self.usage_ring(cx))
+                            .children(self.agents_button(cx))
                             .when(!self.busy && !self.status.is_empty(), |d| {
                                 d.child(
                                     div()
@@ -501,5 +550,92 @@ impl AgentPanel {
             )
             .children(self.render_popup(cx))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use agent::{TaskEnd, TaskEvent};
+
+    /// Draws the panel without a window; no `PATH`, so that no agent starts:
+    /// `SHOTS=/tmp/shots cargo test -p app agents_screenshot --no-run`, then
+    /// run the printed binary with `HOME=/tmp/h PATH= ... --ignored`
+    #[test]
+    #[ignore]
+    #[cfg(target_os = "macos")]
+    fn agents_screenshot() {
+        use gpui::{AppContext as _, HeadlessAppContext, px, size};
+
+        let out = std::path::PathBuf::from(std::env::var("SHOTS").unwrap());
+        let mut cx = HeadlessAppContext::with_platform(
+            std::sync::Arc::new(gpui_apple::AppleTextSystem::new()),
+            std::sync::Arc::new(()),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.allow_parking();
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::vscode_assets::load(cx);
+            crate::vscode_theme::apply(cx);
+        });
+        for (name, agents, open, used) in [
+            ("open", true, true, 200_000),
+            ("closed", true, false, 800_000),
+            ("background", false, false, 950_000),
+        ] {
+            let window = cx
+                .open_window(size(px(620.), px(300.)), |window, cx| {
+                    let v = cx.new(|cx| {
+                        let mut p = super::AgentPanel::new("/tmp".into(), window, cx);
+                        let now = std::time::Instant::now();
+                        for (id, kind, end) in [
+                            ("Review the dialog", "local_agent", Some(TaskEnd::Completed)),
+                            ("Write tests", "local_agent", None),
+                            ("Stopped one", "local_agent", Some(TaskEnd::Stopped)),
+                            ("Build the page", "local_agent", None),
+                            ("Dev server", "local_bash", None),
+                            ("Failed command", "local_bash", Some(TaskEnd::Failed)),
+                        ] {
+                            if kind == "local_agent" && !agents {
+                                continue;
+                            }
+                            p.tasks.apply(
+                                TaskEvent::Started {
+                                    id: id.into(),
+                                    tool_call: None,
+                                    description: id.into(),
+                                    agent_type: Some("front-dev".into()),
+                                    kind: kind.into(),
+                                    background: true,
+                                    ambient: false,
+                                },
+                                now,
+                            );
+                            if let Some(end) = end {
+                                p.tasks.apply(TaskEvent::Ended { id: id.into(), end }, now);
+                            }
+                        }
+                        p.agents_open = open;
+                        p.usage = Some((used, 1_000_000));
+                        p
+                    });
+                    cx.new(|cx| gpui_component::Root::new(v, window, cx))
+                })
+                .unwrap();
+            // twice: the ring moves to its value
+            for _ in 0..2 {
+                let _ = cx.update_window(window.into(), |_, window, cx| {
+                    window.refresh();
+                    let _ = window.draw(cx);
+                });
+                std::thread::sleep(std::time::Duration::from_millis(600));
+            }
+            let _ = cx.update_window(window.into(), |_, window, cx| {
+                window.refresh();
+                let _ = window.draw(cx);
+            });
+            let shot = cx.capture_screenshot(window.into()).unwrap();
+            shot.save(out.join(format!("agents-{name}.png"))).unwrap();
+        }
     }
 }

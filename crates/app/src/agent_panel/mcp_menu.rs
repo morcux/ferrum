@@ -5,9 +5,9 @@ use super::*;
 impl AgentPanel {
     /// Opens / closes the MCP servers list; opening re-reads the servers.
     pub(super) fn toggle_mcp(&mut self, cx: &mut Context<Self>) {
-        self.mcp_open = !self.mcp_open;
-        self.open_menu = None;
-        self.settings_open = false;
+        let open = !self.mcp_open;
+        self.close_menus();
+        self.mcp_open = open;
         self.completion = None;
         if self.mcp_open {
             self.mcp_polls = 5;
@@ -23,6 +23,7 @@ impl AgentPanel {
             return;
         }
         if self.busy {
+            self.mcp_queue.clear();
             self.mcp_error =
                 Some("Claude is working: servers can be changed when it finishes.".into());
             cx.notify();
@@ -49,15 +50,34 @@ impl AgentPanel {
         );
     }
 
-    /// Reconnects one server, or with `None` every server that is not
-    /// connected. A server that needs it then asks to sign in (a card in the chat).
-    fn reconnect_mcp(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+    /// Reconnects a server. One that needs it then asks to sign in (a card in
+    /// the chat).
+    fn reconnect_mcp(&mut self, name: String, cx: &mut Context<Self>) {
         self.mcp_polls = 5;
-        let (command, label) = match name {
-            Some(n) => (format!("/mcp reconnect {n}"), format!("Reconnecting {n}…")),
-            None => ("/mcp reconnect".to_string(), "Reconnecting…".to_string()),
+        self.run_mcp(
+            format!("/mcp reconnect {name}"),
+            format!("Reconnecting {name}…").into(),
+            cx,
+        );
+    }
+
+    /// Not a plain `/mcp reconnect`: that one asks to sign in to every
+    /// connector of the account, used or not.
+    fn reconnect_all_mcp(&mut self, cx: &mut Context<Self>) {
+        if self.mcp_running.is_some() {
+            return;
+        }
+        let Some(status) = &mut self.mcp else {
+            return;
         };
-        self.run_mcp(command, label.into(), cx);
+        self.mcp_queue = status.to_reconnect(&self.mcp_were_connected).into();
+        match self.mcp_queue.pop_front() {
+            Some(name) => self.reconnect_mcp(name, cx),
+            None => {
+                status.messages = vec!["Nothing to reconnect.".into()];
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn on_mcp(&mut self, result: Result<String, String>, cx: &mut Context<Self>) {
@@ -69,7 +89,18 @@ impl AgentPanel {
                     .servers
                     .iter()
                     .any(|s| s.state == crate::mcp::State::Connecting);
+                self.mcp_were_connected
+                    .extend(status.connected().map(str::to_owned));
                 self.mcp = Some(status);
+                if let (Some(mut kept), Some(m)) = (self.mcp_kept.take(), self.mcp.as_mut()) {
+                    kept.append(&mut m.messages);
+                    m.messages = kept;
+                }
+                if let Some(next) = self.mcp_queue.pop_front() {
+                    self.mcp_kept = self.mcp.as_ref().map(|m| m.messages.clone());
+                    self.reconnect_mcp(next, cx);
+                    return;
+                }
                 // servers connect in the background: look again shortly
                 if connecting && self.mcp_open && self.mcp_polls > 0 {
                     self.mcp_polls -= 1;
@@ -89,13 +120,12 @@ impl AgentPanel {
                     })
                     .detach();
                 }
-                if let (Some(kept), Some(m)) = (self.mcp_kept.take(), self.mcp.as_mut())
-                    && m.messages.is_empty()
-                {
-                    m.messages = kept;
-                }
             }
-            Err(e) => self.mcp_error = Some(e.into()),
+            Err(e) => {
+                self.mcp_queue.clear();
+                self.mcp_kept = None;
+                self.mcp_error = Some(e.into());
+            }
         }
     }
 
@@ -174,11 +204,11 @@ impl AgentPanel {
                     icon_btn("mcp-reconnect-all".into(), "debug-disconnect", cx)
                         .tooltip(|window, cx| {
                             gpui_component::tooltip::Tooltip::new(
-                                "Reconnect all that are not connected",
+                                "Reconnect the ones that lost connection",
                             )
                             .build(window, cx)
                         })
-                        .on_click(cx.listener(|this, _, _, cx| this.reconnect_mcp(None, cx))),
+                        .on_click(cx.listener(|this, _, _, cx| this.reconnect_all_mcp(cx))),
                 )
                 .child(
                     icon_btn("mcp-refresh".into(), "refresh", cx).on_click(cx.listener(
@@ -287,7 +317,7 @@ impl AgentPanel {
                                 .when(!idle, |d| d.opacity(0.4))
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.reconnect_mcp(Some(name2.clone()), cx)
+                                    this.reconnect_mcp(name2.clone(), cx)
                                 })),
                         )
                     })

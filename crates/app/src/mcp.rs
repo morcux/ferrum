@@ -5,6 +5,8 @@
 //! the action, a summary line, one group of servers per status). The panel
 //! runs these outside the chat (`AgentCommand::Mcp`) and shows this parse.
 
+use std::collections::HashSet;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Connected,
@@ -32,6 +34,32 @@ pub struct Status {
     /// The output when it has no server list this parser understands
     /// (a newer adapter): shown as is.
     pub raw: Option<String>,
+}
+
+impl Status {
+    pub fn connected(&self) -> impl Iterator<Item = &str> {
+        self.servers
+            .iter()
+            .filter(|s| s.state == State::Connected)
+            .map(|s| s.name.as_str())
+    }
+
+    /// What "reconnect all" retries. Reconnecting a server that needs a
+    /// sign-in starts one, so of those only the ones that `were` connected.
+    pub fn to_reconnect(&self, were: &HashSet<String>) -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        for s in &self.servers {
+            let retry = match s.state {
+                State::Failed | State::Connecting => true,
+                State::NeedsAuth => were.contains(&s.name),
+                State::Connected | State::Disabled | State::Other => false,
+            };
+            if retry && !names.contains(&s.name) {
+                names.push(s.name.clone());
+            }
+        }
+        names
+    }
 }
 
 const SUMMARY: &str = "**MCP servers:**";
@@ -219,6 +247,19 @@ Run `/mcp reconnect <server>` to reconnect one server, or `/mcp reconnect` to re
                 ("off", State::Disabled, ""),
                 ("we`ird", State::Disabled, ""),
             ]
+        );
+    }
+
+    #[test]
+    fn reconnects_only_what_was_connected() {
+        let s = parse(OUT);
+        assert_eq!(s.connected().collect::<Vec<_>>(), ["demo"]);
+        let mut were = HashSet::from(["demo".to_string(), "off".to_string()]);
+        assert_eq!(s.to_reconnect(&were), ["broken", "remote one", "slow"]);
+        were.insert("claude.ai Atlassian MCP".into());
+        assert_eq!(
+            s.to_reconnect(&were),
+            ["broken", "remote one", "claude.ai Atlassian MCP", "slow"]
         );
     }
 

@@ -241,6 +241,8 @@ pub struct AgentPanel {
     open_menu: Option<SessionConfigId>,
     /// The ⚙ list above the input: mode, model, effort, ... and MCP.
     settings_open: bool,
+    /// The list of subagents and background tasks above the input is open.
+    agents_open: bool,
     slash_commands: Vec<AvailableCommand>,
     completion: Option<Completion>,
     /// The MCP servers list above the input is open.
@@ -250,6 +252,10 @@ pub struct AgentPanel {
     /// The `/mcp` command in flight, as shown ("Disabling demo…").
     mcp_running: Option<SharedString>,
     mcp_error: Option<SharedString>,
+    /// Servers seen connected since the agent started.
+    mcp_were_connected: std::collections::HashSet<String>,
+    /// Servers still to reconnect, one `/mcp` command each.
+    mcp_queue: std::collections::VecDeque<String>,
     /// Re-reads left while servers still connect.
     mcp_polls: u8,
     /// The last action's result, kept over a follow-up re-read.
@@ -358,12 +364,15 @@ impl AgentPanel {
             config: Vec::new(),
             open_menu: None,
             settings_open: false,
+            agents_open: false,
             slash_commands: Vec::new(),
             completion: None,
             mcp_open: false,
             mcp: None,
             mcp_running: None,
             mcp_error: None,
+            mcp_were_connected: Default::default(),
+            mcp_queue: Default::default(),
             mcp_polls: 0,
             mcp_kept: None,
             attachments: Vec::new(),
@@ -466,7 +475,6 @@ impl AgentPanel {
             }
             return;
         }
-        self.mcp_open = false;
         let blocks = ai::prompt_blocks(&text, &self.cwd, &self.attachments);
         let mut shown = text.clone();
         for a in self.attachments.drain(..) {
@@ -476,8 +484,7 @@ impl AgentPanel {
             shown.push_str(&format!("[image: {}]", a.name));
         }
         self.completion = None;
-        self.open_menu = None;
-        self.settings_open = false;
+        self.close_menus();
         self.tasks.forget_ended();
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.show_history = false;
@@ -538,6 +545,24 @@ impl AgentPanel {
             .as_ref()
             .map(|id| (id.to_string(), self.title.clone()))
             .or_else(|| self.resuming.clone())
+    }
+
+    /// The settings list, or one of the lists it leads to, is open.
+    fn settings_shown(&self) -> bool {
+        self.settings_open || self.open_menu.is_some() || self.mcp_open
+    }
+
+    fn close_menus(&mut self) {
+        self.open_menu = None;
+        self.settings_open = false;
+        self.mcp_open = false;
+        self.agents_open = false;
+    }
+
+    fn clear_tasks(&mut self) {
+        self.tasks.clear();
+        self.backgrounding.clear();
+        self.agents_open = false;
     }
 
     /// Like shift+tab in the extension: cycle through the session's modes.
@@ -608,10 +633,8 @@ impl AgentPanel {
             cx.stop_propagation();
             return;
         }
-        if k.key == "escape" && (self.open_menu.is_some() || self.mcp_open || self.settings_open) {
-            self.open_menu = None;
-            self.mcp_open = false;
-            self.settings_open = false;
+        if k.key == "escape" && (self.settings_shown() || self.agents_open) {
+            self.close_menus();
             cx.notify();
             cx.stop_propagation();
             return;
@@ -835,7 +858,6 @@ impl Render for AgentPanel {
             )
             .child(header)
             .child(div().flex_1().min_h_0().child(body))
-            .children(self.render_agents(cx))
             .children(self.render_working(cx))
             .child(div().w_full().child(self.render_input(window, cx)))
     }

@@ -34,12 +34,16 @@ and Claude goes on with it. "Run in background" under a running command or
 subagent lets Claude go on while it keeps running
 (both through `crates/app/src/agent_panel/adapter.mjs`).
 Claude's questions (AskUserQuestion) show as a card with the options and an
-"Other" box; subagents' tool calls are nested under their Task; the footer
-shows how full the context is, and compaction appears in the timeline.
+"Other" box; subagents' tool calls are nested under their Task; the ring
+under the input shows how full the context is (hover for the numbers), and
+compaction appears in the timeline. The button next to it counts the agents at
+work and opens the list of agents and background tasks.
 "+" opens another conversation in a tab while the current one keeps working.
 MCP: the `MCP` pill (or `/mcp`) lists the session's MCP servers with their
 status, tool count or error; the switch turns a server off / on (Claude Code
-remembers it for the project), "Reconnect" retries one, and "Sign in" opens
+remembers it for the project), "Reconnect" retries one (the plug
+button at the top: all that lost connection, without signing in to connectors
+that were not connected), and "Sign in" opens
 the server's OAuth page from a card in the chat. It runs the adapter's
 `/mcp` commands outside the chat, so it waits while Claude is working.
 Your own messages can be selected and copied like the replies (hover for a

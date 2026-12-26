@@ -3,7 +3,7 @@
 use super::*;
 
 /// Fades `el` in and out while `on` (a running step).
-fn pulsing(el: Div, id: impl Into<ElementId>, on: bool) -> AnyElement {
+pub(super) fn pulsing(el: Div, id: impl Into<ElementId>, on: bool) -> AnyElement {
     if !on {
         return el.into_any_element();
     }
@@ -112,55 +112,29 @@ pub(super) fn markdown_style() -> TextViewStyle {
 }
 
 impl AgentPanel {
-    /// Subagents and background commands above the input: what each is doing
-    /// and for how long. They stay while they run, also past the end of the
-    /// turn; once all are done one line remains until the next message. Click
-    /// a row to scroll to its card.
-    pub(super) fn render_agents(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.show_history || self.tasks.listed().next().is_none() {
-            return None;
-        }
+    /// The list behind the agents button: subagents and background commands,
+    /// what each is doing and for how long. Finished ones stay until the next
+    /// message. Click a row to scroll to its card.
+    pub(super) fn render_agents(
+        &self,
+        mut list: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let now = std::time::Instant::now();
-        let running = self.tasks.any_running();
         let secondary = wb(cx, "descriptionForeground");
         let orange: Hsla = rgb(CLAUDE_ORANGE).into();
         let mono = cx.theme().mono_font_family.clone();
         let hover = wb(cx, "list.hoverBackground");
-        let mut col = div()
-            .id("agents-strip")
-            .w_full()
-            .flex()
-            .flex_col()
-            .flex_none()
-            .max_h(px(180.))
-            .overflow_y_scroll()
-            .px(px(10.))
-            .pb(px(4.))
-            .text_size(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .px(px(4.))
-                    .child(ui::codicon(
-                        cx,
-                        "organization",
-                        if running { orange } else { secondary },
-                    ))
-                    .child(
-                        div()
-                            .when(running, |d| d.font_weight(FontWeight::SEMIBOLD))
-                            .when(!running, |d| d.text_color(secondary))
-                            .child(self.tasks.summary()),
-                    ),
-            );
+        list = list.text_size(px(12.)).child(
+            div()
+                .px(px(4.))
+                .pb(px(2.))
+                .text_size(px(11.))
+                .text_color(secondary)
+                .child(self.tasks.summary()),
+        );
         for (row, t) in self.tasks.listed().enumerate() {
             let run = t.running();
-            let failed = t.ended.is_some_and(|(_, e)| e == agent::TaskEnd::Failed);
-            if !running && !failed {
-                continue;
-            }
             let dot: Hsla = match t.ended {
                 None => orange,
                 Some((_, agent::TaskEnd::Completed)) => rgb(DOT_SUCCESS).into(),
@@ -223,7 +197,7 @@ impl AgentPanel {
             } else {
                 ui::codicon_sized(cx, "terminal", 13., secondary).into_any_element()
             };
-            col = col.child(
+            list = list.child(
                 div()
                     .id(("agent-row", row))
                     .flex()
@@ -290,12 +264,13 @@ impl AgentPanel {
                             .hover(move |s| s.bg(hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.list.scroll_to_reveal_item(ix);
+                                this.agents_open = false;
                                 cx.notify();
                             }))
                     }),
             );
         }
-        Some(col.into_any_element())
+        list
     }
 
     /// Under a command or subagent that Claude waits for: lets Claude go on
@@ -307,7 +282,7 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let secondary = wb(cx, "descriptionForeground");
-        let fg = wb(cx, "foreground");
+        let hover = wb(cx, "list.hoverBackground");
         let asked = self.backgrounding.get(&call).copied();
         div()
             .flex()
@@ -323,16 +298,16 @@ impl AgentPanel {
                         .id(("run-in-background", ix))
                         .flex()
                         .items_center()
-                        .gap(px(4.))
-                        .px(px(6.))
-                        .py(px(1.))
+                        .justify_center()
+                        .size(px(18.))
                         .rounded(px(4.))
-                        .border_1()
-                        .border_color(secondary.opacity(0.5))
                         .cursor_pointer()
-                        .hover(move |s| s.text_color(fg).border_color(fg))
-                        .child(ui::codicon_sized(cx, "run-all", 12., secondary))
-                        .child("Run in background")
+                        .hover(move |s| s.bg(hover))
+                        .child(ui::codicon_sized(cx, "run-all", 13., secondary))
+                        .tooltip(|window, cx| {
+                            gpui_component::tooltip::Tooltip::new("Run in background")
+                                .build(window, cx)
+                        })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.backgrounding.insert(call.clone(), true);
                             this.mark(ix);
