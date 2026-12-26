@@ -146,14 +146,11 @@ impl Tasks {
         }
     }
 
-    /// Agents first, then background tasks.
+    /// Running ones first, and agents before background tasks.
     pub fn listed(&self) -> impl Iterator<Item = &Task> {
-        let of = |agents: bool| {
-            self.list
-                .iter()
-                .filter(move |t| t.listed() && t.is_agent() == agents)
-        };
-        of(true).chain(of(false))
+        let mut list: Vec<_> = self.list.iter().filter(|t| t.listed()).collect();
+        list.sort_by_key(|t| (!t.running(), !t.is_agent()));
+        list.into_iter()
     }
 
     pub fn any_running(&self) -> bool {
@@ -258,6 +255,17 @@ mod tests {
         assert_eq!(ids, ["agent", "cmd"]);
     }
 
+    #[test]
+    fn running_ones_come_before_ended_ones() {
+        let (mut t, now) = (Tasks::default(), Instant::now());
+        t.apply(start("cmd", "local_bash", true), now);
+        t.apply(start("a", "local_agent", true), now);
+        t.apply(start("b", "local_agent", true), now);
+        t.apply(end("a", TaskEnd::Completed), now);
+        let ids: Vec<_> = t.listed().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["b", "cmd", "a"]);
+    }
+
     fn start(id: &str, kind: &str, background: bool) -> TaskEvent {
         TaskEvent::Started {
             id: id.into(),
@@ -287,7 +295,7 @@ mod tests {
         assert_eq!(t.summary(), "1 agent working · 1 done");
         assert_eq!(
             t.listed()
-                .next()
+                .last()
                 .unwrap()
                 .elapsed(now + Duration::from_secs(60))
                 .as_secs(),

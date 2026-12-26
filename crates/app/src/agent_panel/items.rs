@@ -192,6 +192,16 @@ impl AgentPanel {
                 facts.push(format!("{} tools", t.tools));
             }
             facts.push(fmt_secs(t.elapsed(now).as_secs()));
+            if let Some((_, end)) = t.ended {
+                facts.push(
+                    match end {
+                        agent::TaskEnd::Completed => "done",
+                        agent::TaskEnd::Failed => "failed",
+                        agent::TaskEnd::Stopped => "stopped",
+                    }
+                    .to_string(),
+                );
+            }
             let agent = t.is_agent();
             let kind = if agent {
                 t.agent_type.clone()
@@ -199,13 +209,19 @@ impl AgentPanel {
                 Some("background".to_string())
             };
             // agents: a dot and a filled badge; background tasks: an icon and
-            // a quiet outlined one
-            let mark = if agent {
+            // a quiet outlined one; ended ones: how they ended, and faded
+            let mark = if let Some((_, end)) = t.ended {
+                let icon = match end {
+                    agent::TaskEnd::Completed => "check",
+                    agent::TaskEnd::Failed => "error",
+                    agent::TaskEnd::Stopped => "circle-slash",
+                };
+                ui::codicon_sized(cx, icon, 13., dot).into_any_element()
+            } else if agent {
                 let dot = div().flex_none().size(px(7.)).rounded_full().bg(dot);
-                pulsing(dot, ("agent-dot", row), run)
+                pulsing(dot, ("agent-dot", row), true)
             } else {
-                let color = if run { secondary } else { dot };
-                ui::codicon_sized(cx, "terminal", 13., color).into_any_element()
+                ui::codicon_sized(cx, "terminal", 13., secondary).into_any_element()
             };
             col = col.child(
                 div()
@@ -217,6 +233,7 @@ impl AgentPanel {
                     .px(px(4.))
                     .py(px(1.))
                     .rounded(px(4.))
+                    .when(!run, |d| d.opacity(0.55))
                     .child(
                         div()
                             .flex()
