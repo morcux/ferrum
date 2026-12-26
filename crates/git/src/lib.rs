@@ -368,6 +368,14 @@ impl Repo {
             .unwrap_or(false)
     }
 
+    /// The index as it is on disk now. libgit2 keeps its own copy in memory,
+    /// and writing an old one would undo what Claude or a terminal staged.
+    fn fresh_index(&self) -> Result<git2::Index> {
+        let mut index = self.inner.index()?;
+        index.read(true)?;
+        Ok(index)
+    }
+
     /// `git add <path>` (also stages deletions).
     pub fn stage(&self, rel_path: impl AsRef<Path>) -> Result<()> {
         self.stage_files(&[rel_path.as_ref()])
@@ -375,7 +383,7 @@ impl Repo {
 
     /// `git add <paths>` in one index write (also stages deletions).
     pub fn stage_files(&self, rel_paths: &[impl AsRef<Path>]) -> Result<()> {
-        let mut index = self.inner.index()?;
+        let mut index = self.fresh_index()?;
         // a dangling symlink is still a file to add
         let (add, remove): (Vec<&Path>, Vec<&Path>) = rel_paths
             .iter()
@@ -395,9 +403,12 @@ impl Repo {
     /// `git reset`: nothing stays staged, the files are not touched.
     pub fn unstage_all(&self) -> Result<()> {
         match self.inner.head().ok().and_then(|h| h.peel_to_commit().ok()) {
-            Some(commit) => self.inner.reset_default(Some(commit.as_object()), ["*"])?,
+            Some(commit) => {
+                self.fresh_index()?;
+                self.inner.reset_default(Some(commit.as_object()), ["*"])?
+            }
             None => {
-                let mut index = self.inner.index()?;
+                let mut index = self.fresh_index()?;
                 index.clear()?;
                 index.write()?;
             }
@@ -409,9 +420,12 @@ impl Repo {
     pub fn unstage(&self, rel_path: impl AsRef<Path>) -> Result<()> {
         let rel = rel_path.as_ref();
         match self.inner.head().ok().and_then(|h| h.peel_to_commit().ok()) {
-            Some(commit) => self.inner.reset_default(Some(commit.as_object()), [rel])?,
+            Some(commit) => {
+                self.fresh_index()?;
+                self.inner.reset_default(Some(commit.as_object()), [rel])?
+            }
             None => {
-                let mut index = self.inner.index()?;
+                let mut index = self.fresh_index()?;
                 index.remove_path(rel)?;
                 index.write()?;
             }
@@ -425,7 +439,7 @@ impl Repo {
 
     /// `git add -A` for every change, untracked files included.
     pub fn stage_all(&self) -> Result<()> {
-        let mut index = self.inner.index()?;
+        let mut index = self.fresh_index()?;
         index.add_all(["*"], git2::IndexAddOption::DEFAULT, None)?;
         index.update_all(["*"], None)?;
         index.write()?;
@@ -435,7 +449,7 @@ impl Repo {
     /// Commits the index with the user's configured name/email. Returns the short id.
     pub fn commit(&self, message: &str) -> Result<String> {
         let sig = self.inner.signature()?;
-        let mut index = self.inner.index()?;
+        let mut index = self.fresh_index()?;
         let tree = self.inner.find_tree(index.write_tree()?)?;
         let parent = self.inner.head().ok().and_then(|h| h.peel_to_commit().ok());
         let parents: Vec<&git2::Commit> = parent.iter().collect();
@@ -699,6 +713,40 @@ mod tests {
         cfg.set_str("user.email", "t@example.com").unwrap();
         assert_eq!(repo.commit("msg").unwrap().len(), 7);
         assert!(repo.status().unwrap().is_empty());
+    }
+
+    /// Claude or a terminal stages and commits while the window is open.
+    #[test]
+    fn keeps_what_others_staged() {
+        let (dir, repo) = fixture();
+        let d = dir.path();
+        let staged = || {
+            let other = Repo::discover(d).unwrap().unwrap();
+            let list = other.status().unwrap();
+            let staged = list.into_iter().filter(|f| f.staged);
+            staged
+                .map(|f| f.path.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        for f in ["b", "c", "d", "e", "f"] {
+            fs::write(d.join(f), f).unwrap();
+        }
+        repo.stage("b").unwrap();
+        Repo::discover(d).unwrap().unwrap().stage("c").unwrap();
+        repo.stage("d").unwrap();
+        assert_eq!(staged(), ["b", "c", "d"]);
+
+        Repo::discover(d).unwrap().unwrap().stage("e").unwrap();
+        repo.unstage("b").unwrap();
+        assert_eq!(staged(), ["c", "d", "e"]);
+
+        let mut cfg = repo.inner.config().unwrap();
+        cfg.set_str("user.name", "t").unwrap();
+        cfg.set_str("user.email", "t@example.com").unwrap();
+        Repo::discover(d).unwrap().unwrap().stage("f").unwrap();
+        repo.commit("msg").unwrap();
+        assert_eq!(staged(), [""; 0]);
+        assert_eq!(repo.head_text("f").unwrap().as_deref(), Some("f"));
     }
 
     #[test]
